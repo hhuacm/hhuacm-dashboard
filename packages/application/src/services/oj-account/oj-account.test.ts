@@ -7,7 +7,12 @@ import type { MemberStatus } from "@hhuacm-dashboard/domain";
 import { eq } from "drizzle-orm";
 
 import { createServiceTestDb } from "../test-db";
-import { addOjAccount, deleteOjAccount, updateOjAccount } from "./commands";
+import {
+  addOjAccount,
+  deleteOjAccount,
+  updateOjAccount,
+  upsertOjAccount,
+} from "./commands";
 
 type TestDatabase = Awaited<ReturnType<typeof createServiceTestDb>>;
 
@@ -181,6 +186,51 @@ describe("addOjAccount", () => {
 });
 
 describe("updateOjAccount", () => {
+  it("preserves synced data and pending work when saving the same binding", async () => {
+    const db = await createServiceTestDb();
+    await createCodeforcesAccountWithStats(db);
+    await db.update(userOjAccount).set({ handle: "Old-Handle" });
+    const requests = await db.select().from(refreshRequest);
+    const stats = await db.select().from(codeforcesAccountStats);
+    const input = {
+      externalId: "old-handle",
+      platform: "codeforces",
+      userId: "active-user",
+    } as const;
+
+    await expect(addOjAccount(db, input)).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    for (const save of [updateOjAccount, upsertOjAccount]) {
+      expect(await save(db, input)).toEqual({
+        externalId: "old-handle",
+        handle: "Old-Handle",
+        platform: "codeforces",
+      });
+    }
+    expect(await db.select().from(codeforcesAccountStats)).toEqual(stats);
+    expect(await db.select().from(refreshRequest)).toEqual(requests);
+  });
+
+  it("requires a binding for update and allows an admin to create it", async () => {
+    const db = await createServiceTestDb();
+    await createUser(db, { id: "member" });
+    const input = {
+      externalId: "123",
+      platform: "luogu",
+      userId: "member",
+    } as const;
+    await expect(updateOjAccount(db, input)).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    expect(await upsertOjAccount(db, input)).toEqual({
+      externalId: "123",
+      handle: "123",
+      platform: "luogu",
+    });
+    expect(await db.select().from(refreshRequest)).toHaveLength(2);
+  });
+
   it("updates the identity, clears old stats, and requests a refresh", async () => {
     const db = await createServiceTestDb();
     await createCodeforcesAccountWithStats(db);

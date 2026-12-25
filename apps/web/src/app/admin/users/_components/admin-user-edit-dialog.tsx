@@ -230,7 +230,8 @@ function AdminUserOjAccountRow({
   const adminUsersListQueryKey = trpc.admin.users.list.queryKey();
   const [externalIdDraft, setExternalIdDraft] = useState<string | null>(null);
   const originalExternalId = account?.externalId ?? "";
-  const externalId = externalIdDraft ?? originalExternalId;
+  const inputValue = externalIdDraft ?? originalExternalId;
+  const externalId = inputValue.trim();
   const [message, setMessage] = useState<EditorMessage | null>(null);
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
 
@@ -335,7 +336,7 @@ function AdminUserOjAccountRow({
             );
           }}
           platform={platform}
-          value={externalId}
+          value={inputValue}
         />
         {account && account.externalId !== account.handle ? (
           <p className="-mt-2 break-all text-muted text-xs md:col-start-2">

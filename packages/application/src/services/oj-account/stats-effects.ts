@@ -117,12 +117,3 @@ export const requestOjAccountRefreshEffectsIfNeeded = async (
     });
   }
 };
-
-export const replaceOjAccountStatsEffectsIfNeeded = async (
-  db: Database | DatabaseTransaction,
-  account: AccountStatsEffectTarget,
-  userId: string
-) => {
-  await resetOjAccountStatsEffects(db, account, userId);
-  await requestOjAccountRefreshEffectsIfNeeded(db, account, userId);
-};

@@ -1,20 +1,10 @@
 import type { Database } from "@hhuacm-dashboard/db";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import type { OjPlatform } from "@hhuacm-dashboard/domain";
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { ApplicationError } from "../../errors";
+import { internalOjAccountFields, toPublicOjAccount } from "./queries";
 import {
-  assertNoExternalIdOwner,
-  getExistingCurrentUserAccountMessage,
-} from "./external-id";
-import {
-  getInternalOjAccountForUserPlatform,
-  getPublicOjAccountForUserPlatform,
-  internalOjAccountFields,
-  toPublicOjAccount,
-} from "./queries";
-import {
-  replaceOjAccountStatsEffectsIfNeeded,
   requestOjAccountRefreshEffectsIfNeeded,
   resetOjAccountStatsEffects,
 } from "./stats-effects";
@@ -30,96 +20,78 @@ interface OjAccountDeleteInput {
   userId: string;
 }
 
-const createOjAccount = async (db: Database, input: OjAccountInput) =>
-  await db.transaction(async (tx) => {
-    const account = await tx
-      .insert(userOjAccount)
-      .values({
-        externalId: input.externalId,
-        handle: input.externalId,
-        platform: input.platform,
-        userId: input.userId,
-      })
-      .returning(internalOjAccountFields)
-      .get();
-
-    await requestOjAccountRefreshEffectsIfNeeded(tx, account, input.userId);
-
-    return toPublicOjAccount(account);
-  });
-
-const updateExistingOjAccount = async (db: Database, input: OjAccountInput) =>
-  await db.transaction(async (tx) => {
-    const [account] = await tx
-      .update(userOjAccount)
-      .set({
-        externalId: input.externalId,
-        handle: input.externalId,
-      })
+const saveOjAccount = (
+  db: Database,
+  { externalId, platform, userId }: OjAccountInput,
+  mode: "add" | "update" | "upsert"
+) =>
+  db.transaction(async (tx) => {
+    // The two unique keys identify the member's binding and the requested ID's owner.
+    const bindings = await tx
+      .select()
+      .from(userOjAccount)
       .where(
         and(
-          eq(userOjAccount.userId, input.userId),
-          eq(userOjAccount.platform, input.platform)
+          eq(userOjAccount.platform, platform),
+          or(
+            eq(userOjAccount.userId, userId),
+            eq(userOjAccount.externalId, externalId)
+          )
         )
-      )
-      .returning(internalOjAccountFields);
+      );
+    const current = bindings.find((account) => account.userId === userId);
 
-    if (!account) {
-      throw new ApplicationError({ code: "NOT_FOUND" });
+    if (mode === "add" && current) {
+      throw new ApplicationError({
+        code: "CONFLICT",
+        message: `OJ account already exists: ${platform} ${current.handle}`,
+      });
+    }
+    if (mode === "update" && !current) {
+      throw new ApplicationError({
+        code: "NOT_FOUND",
+        message: `OJ account does not exist: ${platform}`,
+      });
+    }
+    if (current?.externalId === externalId) {
+      return toPublicOjAccount(current);
+    }
+    if (bindings.some((account) => account.userId !== userId)) {
+      throw new ApplicationError({
+        code: "CONFLICT",
+        message: `OJ external ID already exists: ${platform} ${externalId}`,
+      });
     }
 
-    await replaceOjAccountStatsEffectsIfNeeded(tx, account, input.userId);
+    const identity = { externalId, handle: externalId };
+    const account = current
+      ? await tx
+          .update(userOjAccount)
+          .set(identity)
+          .where(eq(userOjAccount.id, current.id))
+          .returning(internalOjAccountFields)
+          .get()
+      : await tx
+          .insert(userOjAccount)
+          .values({ ...identity, platform, userId })
+          .returning(internalOjAccountFields)
+          .get();
 
+    if (current) {
+      await resetOjAccountStatsEffects(tx, current, userId);
+    }
+    await requestOjAccountRefreshEffectsIfNeeded(tx, account, userId);
     return toPublicOjAccount(account);
   });
 
-export const addOjAccount = async (db: Database, input: OjAccountInput) => {
-  const existingCurrentUserAccount = await getPublicOjAccountForUserPlatform(
-    db,
-    input
-  );
+export const addOjAccount = (db: Database, input: OjAccountInput) =>
+  saveOjAccount(db, input, "add");
 
-  if (existingCurrentUserAccount) {
-    throw new ApplicationError({
-      code: "CONFLICT",
-      message: getExistingCurrentUserAccountMessage(existingCurrentUserAccount),
-    });
-  }
+export const updateOjAccount = (db: Database, input: OjAccountInput) =>
+  saveOjAccount(db, input, "update");
 
-  await assertNoExternalIdOwner(db, input, {});
-
-  return await createOjAccount(db, input);
-};
-
-export const updateOjAccount = async (db: Database, input: OjAccountInput) => {
-  const existingCurrentUserAccount = await getPublicOjAccountForUserPlatform(
-    db,
-    input
-  );
-
-  if (!existingCurrentUserAccount) {
-    throw new ApplicationError({
-      code: "NOT_FOUND",
-      message: `OJ account does not exist: ${input.platform}`,
-    });
-  }
-
-  await assertNoExternalIdOwner(db, input, { excludeUserId: input.userId });
-
-  return await updateExistingOjAccount(db, input);
-};
-
-export const upsertOjAccount = async (db: Database, input: OjAccountInput) => {
-  await assertNoExternalIdOwner(db, input, { excludeUserId: input.userId });
-
-  const existingAccount = await getInternalOjAccountForUserPlatform(db, input);
-
-  if (existingAccount) {
-    return await updateExistingOjAccount(db, input);
-  }
-
-  return await createOjAccount(db, input);
-};
+export const upsertOjAccount = (db: Database, input: OjAccountInput) =>
+  saveOjAccount(db, input, "upsert");
 
 export const deleteOjAccount = async (
   db: Database,

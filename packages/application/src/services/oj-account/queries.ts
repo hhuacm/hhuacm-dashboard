@@ -1,12 +1,7 @@
 import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import type { OjPlatform } from "@hhuacm-dashboard/domain";
-import { and, asc, eq } from "drizzle-orm";
-
-interface OjAccountLookup {
-  platform: OjPlatform;
-  userId: string;
-}
+import { asc, eq } from "drizzle-orm";
 
 export interface OjAccountIdentity {
   externalId: string;
@@ -14,7 +9,7 @@ export interface OjAccountIdentity {
   id: string;
 }
 
-export const ojAccountFields = {
+const ojAccountFields = {
   externalId: userOjAccount.externalId,
   handle: userOjAccount.handle,
   platform: userOjAccount.platform,
@@ -51,36 +46,3 @@ export const listInternalOjAccountsByUserId = (
     .from(userOjAccount)
     .where(eq(userOjAccount.userId, userId))
     .orderBy(asc(userOjAccount.platform));
-
-export const getPublicOjAccountForUserPlatform = async (
-  db: Database,
-  input: OjAccountLookup
-) =>
-  (
-    await db
-      .select(ojAccountFields)
-      .from(userOjAccount)
-      .where(
-        and(
-          eq(userOjAccount.userId, input.userId),
-          eq(userOjAccount.platform, input.platform)
-        )
-      )
-      .limit(1)
-  )[0] ?? null;
-export const getInternalOjAccountForUserPlatform = async (
-  db: Database,
-  input: OjAccountLookup
-) =>
-  (
-    await db
-      .select(internalOjAccountFields)
-      .from(userOjAccount)
-      .where(
-        and(
-          eq(userOjAccount.userId, input.userId),
-          eq(userOjAccount.platform, input.platform)
-        )
-      )
-      .limit(1)
-  )[0] ?? null;

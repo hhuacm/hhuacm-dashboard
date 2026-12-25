@@ -50,8 +50,8 @@ type AccountDialog =
       mode: "add";
     }
   | {
+      account: OjAccount;
       mode: "edit";
-      platform: OjPlatform;
     };
 
 interface OjAccountFormValues {
@@ -65,29 +65,12 @@ const emptyOjAccountFormValues: OjAccountFormValues = {
 };
 
 const ojAccountFormSchema = z.object({
-  externalId: z.string().min(1, "请填写 OJ 账号标识。"),
+  externalId: z.string().trim().min(1, "请填写 OJ 账号标识。"),
   platform: z.custom<OjPlatform>(
     (value) => typeof value === "string" && isOjPlatform(value),
     { message: "请选择 OJ 平台。" }
   ),
 }) satisfies z.ZodType<OjAccountFormValues>;
-
-const getOriginalDialogExternalId = (
-  accountsByPlatform: Map<OjPlatform, OjAccount>,
-  dialog: AccountDialog | null
-) => {
-  if (dialog?.mode !== "edit") {
-    return "";
-  }
-
-  return accountsByPlatform.get(dialog.platform)?.externalId ?? "";
-};
-
-const isOjExternalIdChanged = (
-  dialog: AccountDialog | null,
-  externalId: string,
-  originalExternalId: string
-) => dialog?.mode === "edit" && externalId !== originalExternalId;
 
 const getErrorText = (error: unknown) => {
   if (typeof error !== "object" || error === null || !("message" in error)) {
@@ -248,15 +231,10 @@ export function OjAccountSection({ accounts, isError }: OjAccountSectionProps) {
   const isSaving = addAccount.isPending || updateAccount.isPending;
   const isBusy = isSaving || deleteAccount.isPending;
   const dialogPlatformConfig = getOjPlatformConfig(formValues.platform);
-  const originalDialogExternalId = getOriginalDialogExternalId(
-    accountsByPlatform,
-    dialog
-  );
-  const isExternalIdChanged = isOjExternalIdChanged(
-    dialog,
-    formValues.externalId,
-    originalDialogExternalId
-  );
+  const isExternalIdChanged =
+    dialog?.mode === "edit" &&
+    formValues.externalId.trim() !== dialog.account.externalId;
+  const canSave = dialog?.mode === "add" || isExternalIdChanged;
   const dialogTitle =
     dialog?.mode === "edit"
       ? `编辑 ${dialogPlatformConfig.label} 账号`
@@ -279,7 +257,7 @@ export function OjAccountSection({ accounts, isError }: OjAccountSectionProps) {
   };
 
   const openEditDialog = (account: OjAccount) => {
-    setDialog({ mode: "edit", platform: account.platform });
+    setDialog({ account, mode: "edit" });
     reset({
       externalId: account.externalId,
       platform: account.platform,
@@ -310,7 +288,7 @@ export function OjAccountSection({ accounts, isError }: OjAccountSectionProps) {
 
   const handleSubmit = handleFormSubmit(
     (values) => {
-      if (!dialog) {
+      if (!canSave) {
         return;
       }
 
@@ -327,7 +305,7 @@ export function OjAccountSection({ accounts, isError }: OjAccountSectionProps) {
 
       updateAccount.mutate({
         externalId: values.externalId,
-        platform: dialog.platform,
+        platform: dialog.account.platform,
       });
     },
     (errors) => {
@@ -579,7 +557,11 @@ export function OjAccountSection({ accounts, isError }: OjAccountSectionProps) {
                 >
                   取消
                 </Button>
-                <Button isPending={isSaving} type="submit">
+                <Button
+                  isDisabled={!canSave}
+                  isPending={isSaving}
+                  type="submit"
+                >
                   {({ isPending }) => (
                     <>
                       {isPending ? (
