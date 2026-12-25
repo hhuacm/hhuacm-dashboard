@@ -21,13 +21,16 @@ interface ColumnVisibilityMenuProps<ColumnId extends string> {
 type ColumnIdOf<ColumnConfig extends TableColumnVisibilityConfig<string>> =
   ColumnConfig["id"] & string;
 
+const isVisibleByDefault = (column: TableColumnVisibilityConfig<string>) =>
+  column.defaultVisible || Boolean(column.required);
+
 const getDefaultVisibleColumnIds = <
   ColumnConfig extends TableColumnVisibilityConfig<string>,
 >(
   columns: readonly ColumnConfig[]
 ) =>
   columns
-    .filter((column) => column.defaultVisible || column.required)
+    .filter(isVisibleByDefault)
     .map((column) => column.id as ColumnIdOf<ColumnConfig>);
 
 const sanitizeVisibleColumnIds = <
@@ -84,10 +87,9 @@ export function ColumnVisibilityMenu<ColumnId extends string>({
   visibleColumnIds,
 }: ColumnVisibilityMenuProps<ColumnId>) {
   const visibleColumnIdSet = new Set(visibleColumnIds);
-  const hasDefaultVisibility = columns.every((column) => {
-    const shouldBeVisible = column.defaultVisible || column.required;
-    return visibleColumnIdSet.has(column.id) === shouldBeVisible;
-  });
+  const hasDefaultVisibility = columns.every(
+    (column) => visibleColumnIdSet.has(column.id) === isVisibleByDefault(column)
+  );
 
   return (
     <Popover>
