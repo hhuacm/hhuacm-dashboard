@@ -231,6 +231,21 @@ describe("updateOjAccount", () => {
     expect(await db.select().from(refreshRequest)).toHaveLength(2);
   });
 
+  it("rejects a replacement owned by another member without clearing the current stats", async () => {
+    const db = await createServiceTestDb();
+    await createCodeforcesAccountWithStats(db);
+    await createUser(db, { id: "other" });
+    const target = { externalId: "taken", platform: "codeforces" } as const;
+    await addOjAccount(db, { ...target, userId: "other" });
+    const stats = await db.select().from(codeforcesAccountStats);
+    for (const save of [updateOjAccount, upsertOjAccount]) {
+      await expect(
+        save(db, { ...target, userId: "active-user" })
+      ).rejects.toMatchObject({ code: "CONFLICT" });
+    }
+    expect(await db.select().from(codeforcesAccountStats)).toEqual(stats);
+  });
+
   it("updates the identity, clears old stats, and requests a refresh", async () => {
     const db = await createServiceTestDb();
     await createCodeforcesAccountWithStats(db);
