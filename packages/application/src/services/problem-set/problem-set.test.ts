@@ -96,6 +96,9 @@ describe("problem sets", () => {
       .from(refreshRequest)
       .orderBy(refreshRequest.targetId);
 
+    expect(
+      await getProblemSet(db, { currentUserId: null, id: created.id })
+    ).toEqual(created);
     expect(created.title).toBe("基础题单");
     expect(problems.map((problem) => problem.pid)).toEqual(["P1563", "P1328"]);
     expect(problems.map((problem) => problem.title)).toEqual([null, null]);
@@ -223,7 +226,7 @@ describe("problem sets", () => {
     const db = await createServiceTestDb();
     const created = await createProblemSet(db, {
       descriptionMarkdown: "",
-      pids: ["P1563", "P1328"],
+      pids: ["P1563", "P1328", "P1001"],
       title: "基础题单",
     });
     await db
@@ -244,6 +247,9 @@ describe("problem sets", () => {
       .orderBy(problemSetProblem.sortOrder);
     const requests = await db.select().from(refreshRequest);
 
+    expect(
+      await getProblemSet(db, { currentUserId: null, id: updated.id })
+    ).toEqual(updated);
     expect(updated.title).toBe("进阶题单");
     expect(updated.descriptionMarkdown).toBe("新说明");
     expect(problems.map((problem) => problem.pid)).toEqual([
@@ -259,6 +265,32 @@ describe("problem sets", () => {
       "P1563",
       "P2615",
     ]);
+  });
+
+  it("rolls back the entire replacement when enqueueing fails", async () => {
+    const db = await createServiceTestDb();
+    const created = await createProblemSet(db, {
+      descriptionMarkdown: "",
+      pids: ["P1001"],
+      title: "原题单",
+    });
+    await db.$client.execute(`CREATE TRIGGER reject_refresh BEFORE INSERT ON refresh_request
+      WHEN NEW.target_id = 'P3000' BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END`);
+
+    await expect(
+      updateProblemSet(db, {
+        descriptionMarkdown: "修改",
+        id: created.id,
+        pids: ["P2000", "P3000"],
+        title: "新题单",
+      })
+    ).rejects.toThrow();
+
+    expect(
+      await getProblemSet(db, { currentUserId: null, id: created.id })
+    ).toEqual(created);
+    const requests = await db.select().from(refreshRequest);
+    expect(requests.map((request) => request.targetId)).toEqual(["P1001"]);
   });
 
   it("lists completions for eligible users by current problem set PIDs", async () => {

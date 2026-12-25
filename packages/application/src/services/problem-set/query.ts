@@ -14,24 +14,14 @@ import {
   getCurrentLuoguCompletionSource,
 } from "./completion";
 
-const problemSetFields = {
-  createdAt: problemSet.createdAt,
-  descriptionMarkdown: problemSet.descriptionMarkdown,
-  id: problemSet.id,
-  title: problemSet.title,
-  updatedAt: problemSet.updatedAt,
-} as const;
+import {
+  problemFields,
+  problemSetFields,
+  toProblemSetSummary,
+  toPublicProblem,
+} from "./snapshot";
 
-const problemSetProblemFields = {
-  difficulty: problemSetProblem.difficulty,
-  pid: problemSetProblem.pid,
-  sortOrder: problemSetProblem.sortOrder,
-  title: problemSetProblem.title,
-} as const;
-
-const toIsoString = (date: Date) => date.toISOString();
-
-export const getProblemSetOrThrow = async (db: Database, id: string) => {
+const getProblemSetOrThrow = async (db: Database, id: string) => {
   const [item] = await db
     .select(problemSetFields)
     .from(problemSet)
@@ -50,18 +40,10 @@ export const getProblemSetOrThrow = async (db: Database, id: string) => {
 
 const getProblemSetProblems = (db: Database, problemSetId: string) =>
   db
-    .select(problemSetProblemFields)
+    .select(problemFields)
     .from(problemSetProblem)
     .where(eq(problemSetProblem.problemSetId, problemSetId))
     .orderBy(asc(problemSetProblem.sortOrder));
-
-const toPublicProblemSetProblem = (
-  problem: Awaited<ReturnType<typeof getProblemSetProblems>>[number]
-) => ({
-  difficulty: problem.difficulty,
-  pid: problem.pid,
-  title: problem.title ?? problem.pid,
-});
 
 const requestMissingProblemDetailsRefreshes = async (
   db: Database,
@@ -80,12 +62,8 @@ export const listProblemSets = async (
 ) => {
   const rows = await db
     .select({
-      createdAt: problemSet.createdAt,
-      descriptionMarkdown: problemSet.descriptionMarkdown,
-      id: problemSet.id,
+      ...problemSetFields,
       problemCount: count(problemSetProblem.pid),
-      title: problemSet.title,
-      updatedAt: problemSet.updatedAt,
     })
     .from(problemSet)
     .leftJoin(
@@ -103,12 +81,8 @@ export const listProblemSets = async (
   if (!completionSource) {
     return rows.map((row) => ({
       completedProblemCount: null,
-      createdAt: toIsoString(row.createdAt),
-      descriptionMarkdown: row.descriptionMarkdown,
-      id: row.id,
+      ...toProblemSetSummary(row),
       problemCount: row.problemCount,
-      title: row.title,
-      updatedAt: toIsoString(row.updatedAt),
     }));
   }
 
@@ -135,12 +109,8 @@ export const listProblemSets = async (
 
   return rows.map((row) => ({
     completedProblemCount: completedCounts.get(row.id) ?? 0,
-    createdAt: toIsoString(row.createdAt),
-    descriptionMarkdown: row.descriptionMarkdown,
-    id: row.id,
+    ...toProblemSetSummary(row),
     problemCount: row.problemCount,
-    title: row.title,
-    updatedAt: toIsoString(row.updatedAt),
   }));
 };
 
@@ -153,17 +123,10 @@ export const getProblemSet = async (
   await requestMissingProblemDetailsRefreshes(db, problems);
   const publicProblems = await attachAcceptedStatus(db, {
     currentUserId: input.currentUserId,
-    problems: problems.map(toPublicProblemSetProblem),
+    problems: problems.map(toPublicProblem),
   });
 
-  return {
-    createdAt: toIsoString(item.createdAt),
-    descriptionMarkdown: item.descriptionMarkdown,
-    id: item.id,
-    problems: publicProblems,
-    title: item.title,
-    updatedAt: toIsoString(item.updatedAt),
-  };
+  return { ...toProblemSetSummary(item), problems: publicProblems };
 };
 
 export const listProblemSetCompletions = async (db: Database, id: string) => {

@@ -1,13 +1,18 @@
-import type { Database } from "@hhuacm-dashboard/db";
-import { problemSet } from "@hhuacm-dashboard/db/schema/problem-set";
+import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import {
+  problemSet,
+  problemSetProblem,
+} from "@hhuacm-dashboard/db/schema/problem-set";
 import { eq } from "drizzle-orm";
 import { ApplicationError } from "../../errors";
 import { enqueueLuoguProblemDetailsJobs } from "../../refresh/jobs/luogu-problem-details";
 import {
-  normalizeProblemPids,
-  replaceProblemSetProblems,
-} from "./problem-list";
-import { getProblemSet } from "./query";
+  type ProblemDetails,
+  problemFields,
+  problemSetFields,
+  toProblemSetSummary,
+  toPublicProblem,
+} from "./snapshot";
 
 interface ProblemSetInput {
   descriptionMarkdown: string;
@@ -19,21 +24,75 @@ interface ProblemSetUpdateInput extends ProblemSetInput {
   id: string;
 }
 
-const problemSetFields = {
-  createdAt: problemSet.createdAt,
-  descriptionMarkdown: problemSet.descriptionMarkdown,
-  id: problemSet.id,
-  title: problemSet.title,
-  updatedAt: problemSet.updatedAt,
-} as const;
+const pidPattern = /^[A-Z0-9][A-Z0-9_-]*$/i;
+
+const normalizeProblemPids = (pids: string[]) => {
+  const normalizedPids = pids.map((pid) => pid.trim()).filter(Boolean);
+  const seenPids = new Set<string>();
+
+  for (const pid of normalizedPids) {
+    if (!pidPattern.test(pid)) {
+      throw new ApplicationError({
+        code: "BAD_REQUEST",
+        message: `Invalid problem PID: ${pid}`,
+      });
+    }
+
+    if (seenPids.has(pid)) {
+      throw new ApplicationError({
+        code: "BAD_REQUEST",
+        message: `Duplicate Luogu PID: ${pid}`,
+      });
+    }
+
+    seenPids.add(pid);
+  }
+
+  if (normalizedPids.length === 0) {
+    throw new ApplicationError({
+      code: "BAD_REQUEST",
+      message: "Problem set requires at least one problem",
+    });
+  }
+
+  return normalizedPids;
+};
+
+const insertProblemList = async (
+  tx: DatabaseTransaction,
+  item: typeof problemSet.$inferSelect,
+  pids: string[],
+  previous: ProblemDetails[] = []
+) => {
+  const details = new Map(previous.map((problem) => [problem.pid, problem]));
+  const problems = pids.map((pid, sortOrder) => {
+    const cached = details.get(pid);
+    return {
+      difficulty: cached?.difficulty ?? null,
+      pid,
+      problemSetId: item.id,
+      sortOrder,
+      title: cached?.title ?? null,
+    };
+  });
+  await tx.insert(problemSetProblem).values(problems);
+  await enqueueLuoguProblemDetailsJobs(tx, pids);
+  return {
+    ...toProblemSetSummary(item),
+    problems: problems.map((problem) => ({
+      ...toPublicProblem(problem),
+      accepted: null,
+    })),
+  };
+};
 
 export const createProblemSet = async (
   db: Database,
   input: ProblemSetInput
 ) => {
   const pids = normalizeProblemPids(input.pids);
-  const item = await db.transaction(async (tx) => {
-    const createdProblemSet = await tx
+  return await db.transaction(async (tx) => {
+    const item = await tx
       .insert(problemSet)
       .values({
         descriptionMarkdown: input.descriptionMarkdown,
@@ -42,18 +101,7 @@ export const createProblemSet = async (
       .returning(problemSetFields)
       .get();
 
-    await replaceProblemSetProblems(tx, {
-      pids,
-      problemSetId: createdProblemSet.id,
-    });
-    await enqueueLuoguProblemDetailsJobs(tx, pids);
-
-    return createdProblemSet;
-  });
-
-  return await getProblemSet(db, {
-    currentUserId: null,
-    id: item.id,
+    return await insertProblemList(tx, item, pids);
   });
 };
 
@@ -62,33 +110,26 @@ export const updateProblemSet = async (
   input: ProblemSetUpdateInput
 ) => {
   const pids = normalizeProblemPids(input.pids);
-
-  await db.transaction(async (tx) => {
-    const updatedProblemSet = await tx
+  return await db.transaction(async (tx) => {
+    const item = await tx
       .update(problemSet)
       .set({
         descriptionMarkdown: input.descriptionMarkdown,
         title: input.title,
-        updatedAt: new Date(),
       })
       .where(eq(problemSet.id, input.id))
-      .returning({ id: problemSet.id })
+      .returning(problemSetFields)
       .get();
 
-    if (!updatedProblemSet) {
+    if (!item) {
       throw new ApplicationError({ code: "NOT_FOUND" });
     }
 
-    await replaceProblemSetProblems(tx, {
-      pids,
-      problemSetId: input.id,
-    });
-    await enqueueLuoguProblemDetailsJobs(tx, pids);
-  });
-
-  return await getProblemSet(db, {
-    currentUserId: null,
-    id: input.id,
+    const previous = await tx
+      .delete(problemSetProblem)
+      .where(eq(problemSetProblem.problemSetId, item.id))
+      .returning(problemFields);
+    return await insertProblemList(tx, item, pids, previous);
   });
 };
 
