@@ -2,7 +2,7 @@ import type { Database } from "@hhuacm-dashboard/db";
 import { currentMember } from "@hhuacm-dashboard/db/schema/current-member";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import { userAwardSync } from "@hhuacm-dashboard/db/schema/user-award";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
 import {
   markUserAwardsFromLuoguRefreshFailed,
   syncUserAwardsFromLuogu,
@@ -64,9 +64,8 @@ export const enqueueDueUserAwardsFromLuoguRequests = async (
       and(
         eq(userOjAccount.platform, "luogu"),
         or(
-          isNull(userAwardSync.userId),
           isNull(userAwardSync.fetchedAt),
-          lt(userAwardSync.fetchedAt, dueBefore)
+          lte(userAwardSync.fetchedAt, dueBefore)
         )
       )
     );

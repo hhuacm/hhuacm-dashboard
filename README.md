@@ -21,7 +21,7 @@ application read use case
   -> cached stats in libSQL / Turso
 ```
 
-页面读取本地缓存；当 OJ 数据或题目元数据缺失、过期时，应用用例只写入刷新请求，由独立 worker 完成外部请求和缓存更新。当前队列按单个 worker 实例设计。
+页面读取本地缓存；当 OJ 数据或题目元数据缺失、过期时，应用用例只写入刷新请求，由独立 worker 完成外部请求和缓存更新。对于账号统计和奖项，刷新失败后保留上次成功的快照，后续重试交给 worker 的定时扫描。页面访问不会立即重试已失败的刷新。当前队列按单个 worker 实例设计。
 
 主要技术包括 Bun、Turborepo、Next.js、React、tRPC、Drizzle ORM、libSQL / Turso、Better Auth、Tailwind CSS v4、HeroUI V3、React Hook Form 和 Zod。
 

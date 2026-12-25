@@ -76,7 +76,7 @@ describe("account stats refresh scheduling", () => {
     const db = await createServiceTestDb();
     const now = new Date("2026-01-01T02:00:00.000Z");
     const freshFetchedAt = new Date("2026-01-01T01:30:00.000Z");
-    const expiredFetchedAt = new Date("2026-01-01T00:59:00.000Z");
+    const expiredFetchedAt = new Date("2026-01-01T01:00:00.000Z");
     const accounts = [
       {
         accountId: "account-codeforces-fresh",
@@ -122,6 +122,35 @@ describe("account stats refresh scheduling", () => {
     ]);
   });
 
+  it("leaves failed refreshes to the scheduler and reports pending retries", async () => {
+    const db = await createServiceTestDb();
+    const now = new Date("2026-01-01T02:00:00Z");
+    await createAccount(db, {
+      id: "retry",
+      memberStatus: "active",
+      platform: "atcoder",
+    });
+    const account = {
+      accountId: "account-retry",
+      fetchedAt: null,
+      lastError: "offline",
+    };
+    await db.insert(atcoderAccountStats).values(account);
+    const read = async () => {
+      const refresh = await ensureAccountStatsRefreshes(db, {
+        accounts: [account],
+        now,
+        platform: "atcoder",
+      });
+      return refresh.syncStatusOf(account);
+    };
+    expect(await read()).toBe("failed");
+    expect(await read()).toBe("failed");
+    expect(await db.select().from(refreshRequest)).toEqual([]);
+    await enqueueDueAccountStatsRequests(db, now);
+    expect(await read()).toBe("refreshing");
+  });
+
   it("enqueues missing and expired stats for current members on every platform", async () => {
     const db = await createServiceTestDb();
     const now = new Date("2026-01-01T02:00:00.000Z");
@@ -144,7 +173,7 @@ describe("account stats refresh scheduling", () => {
         platform,
       });
       await createAccount(db, {
-        fetchedAt: new Date("2026-01-01T00:59:00.000Z"),
+        fetchedAt: new Date("2026-01-01T01:00:00.000Z"),
         id: `${platform}-expired`,
         memberStatus: "active",
         platform,

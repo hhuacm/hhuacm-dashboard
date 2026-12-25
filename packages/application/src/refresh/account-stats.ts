@@ -6,7 +6,7 @@ import { luoguAccountStats } from "@hhuacm-dashboard/db/schema/luogu-account-sta
 import { nowcoderAccountStats } from "@hhuacm-dashboard/db/schema/nowcoder-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import type { OjPlatform, RefreshSyncStatus } from "@hhuacm-dashboard/domain";
-import { and, eq, isNull, lt, or } from "drizzle-orm";
+import { and, eq, isNull, lte, or } from "drizzle-orm";
 import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import {
   markAtcoderAccountStatsRefreshFailed,
@@ -25,7 +25,7 @@ import {
   syncNowcoderAccountStats,
 } from "../services/nowcoder/sync";
 import type { OjAccountIdentity } from "../services/oj-account/queries";
-import { isAccountStatsCacheFresh, refreshDefaults } from "./policy";
+import { refreshDefaults, shouldRefreshOnRead } from "./policy";
 import {
   enqueueRefreshRequests,
   getQueuedRefreshTargetIds,
@@ -79,7 +79,9 @@ export const ensureAccountStatsRefreshes = async (
   await enqueueRefreshRequests(db, {
     kind,
     targetIds: input.accounts
-      .filter((account) => !isAccountStatsCacheFresh(account.fetchedAt, now))
+      .filter((account) =>
+        shouldRefreshOnRead(account, now, refreshDefaults.accountStatsTtlMs)
+      )
       .map((account) => account.accountId),
   });
 
@@ -231,11 +233,7 @@ const enqueueDueAccountStatsRequestsForPlatform = async (
     .where(
       and(
         eq(userOjAccount.platform, definition.platform),
-        or(
-          isNull(definition.accountId),
-          isNull(definition.fetchedAt),
-          lt(definition.fetchedAt, dueBefore)
-        )
+        or(isNull(definition.fetchedAt), lte(definition.fetchedAt, dueBefore))
       )
     );
 

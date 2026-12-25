@@ -1,5 +1,5 @@
 import type { Database } from "@hhuacm-dashboard/db";
-import { isUserAwardsCacheFresh } from "./policy";
+import { refreshDefaults, shouldRefreshOnRead } from "./policy";
 import {
   enqueueRefreshRequests,
   getQueuedRefreshTargetIds,
@@ -24,7 +24,9 @@ export const ensureUserAwardsFromLuoguRefresh = async (
   let isQueued = false;
 
   if (input.canRefresh && accountId !== null) {
-    if (!isUserAwardsCacheFresh(input.fetchedAt, input.now)) {
+    if (
+      shouldRefreshOnRead(input, input.now, refreshDefaults.userAwardsTtlMs)
+    ) {
       await enqueueRefreshRequests(db, {
         kind: userAwardsFromLuoguRefreshKind,
         targetIds: [accountId],

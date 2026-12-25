@@ -11,7 +11,7 @@ export const getRefreshSyncStatus = (input: {
     return "refreshing";
   }
 
-  if (input.lastError) {
+  if (input.lastError !== null) {
     return "failed";
   }
 

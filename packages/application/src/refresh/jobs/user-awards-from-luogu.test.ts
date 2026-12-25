@@ -36,7 +36,7 @@ describe("user awards from Luogu refresh request", () => {
   it("only enqueues due Luogu award refreshes for current members", async () => {
     const db = await createServiceTestDb();
     const dueFetchedAt = new Date("2026-01-01T00:00:00.000Z");
-    const freshFetchedAt = new Date();
+    const freshFetchedAt = new Date("2026-01-02T00:00:00.000Z");
 
     await createAccount(db, {
       id: "selection-user",
@@ -59,7 +59,7 @@ describe("user awards from Luogu refresh request", () => {
       },
     ]);
 
-    await enqueueDueUserAwardsFromLuoguRequests(db, new Date());
+    await enqueueDueUserAwardsFromLuoguRequests(db, freshFetchedAt);
     const requests = await db.select().from(refreshRequest);
     const targetIds = requests.map((request) => request.targetId);
 

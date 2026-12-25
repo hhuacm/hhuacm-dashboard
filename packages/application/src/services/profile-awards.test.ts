@@ -224,6 +224,15 @@ describe("profile awards", () => {
     expect(awards[0]?.contest).toBe("Cached Contest");
     expect(sync?.fetchedAt?.toISOString()).toBe(fetchedAt.toISOString());
     expect(sync?.lastError).toBe("network failed");
+
+    const profile = await getAwardsForPublicProfile(db, {
+      canRefresh: true,
+      luoguAccountId: account.id,
+      now: new Date("2026-01-03T00:00:00Z"),
+      userId: account.userId,
+    });
+    expect(profile.syncStatus).toBe("failed");
+    expect(profile.items[0]?.contest).toBe("Cached Contest");
   });
 
   it("returns public awards and enqueues refresh when due", async () => {

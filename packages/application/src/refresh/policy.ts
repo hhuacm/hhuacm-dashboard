@@ -7,17 +7,19 @@ export const refreshDefaults = {
   workerPollIntervalMs: 5 * 1000,
 } as const;
 
-const isFreshByTtl = (fetchedAt: Date | null, now: Date, ttlMs: number) =>
-  Boolean(fetchedAt && now.getTime() - fetchedAt.getTime() < ttlMs);
-
 export const getRefreshErrorMessage = (error: unknown) =>
   error instanceof Error ? error.message : "Unknown refresh error";
 
 export const truncateRefreshError = (message: string) =>
   message.slice(0, refreshDefaults.maxErrorLength);
 
-export const isAccountStatsCacheFresh = (fetchedAt: Date | null, now: Date) =>
-  isFreshByTtl(fetchedAt, now, refreshDefaults.accountStatsTtlMs);
-
-export const isUserAwardsCacheFresh = (fetchedAt: Date | null, now: Date) =>
-  isFreshByTtl(fetchedAt, now, refreshDefaults.userAwardsTtlMs);
+// The scheduler retries failures. Reading a page should not hide an error
+// behind another immediate retry.
+export const shouldRefreshOnRead = (
+  snapshot: { fetchedAt: Date | null; lastError: string | null },
+  now: Date,
+  ttlMs: number
+) =>
+  snapshot.lastError === null &&
+  (snapshot.fetchedAt === null ||
+    now.getTime() - snapshot.fetchedAt.getTime() >= ttlMs);
