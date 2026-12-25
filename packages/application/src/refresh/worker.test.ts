@@ -10,10 +10,7 @@ import {
 import { createTestDb } from "@hhuacm-dashboard/db/testing";
 import { addOjAccount, updateOjAccount } from "../services/oj-account/commands";
 import { updateUserProfile } from "../services/profile";
-import {
-  accountStatsRefreshKindByPlatform,
-  enqueueDueAccountStatsRequests,
-} from "./account-stats";
+import { enqueueDueAccountStatsRequests } from "./account-stats";
 import { luoguProblemDetailsRefreshKind } from "./jobs/luogu-problem-details";
 import { enqueueDueUserAwardsFromLuoguRequests } from "./jobs/user-awards-from-luogu";
 import { enqueueRefreshRequests } from "./request-store";
@@ -241,7 +238,7 @@ describe("refresh worker", () => {
   it("consumes requests for deleted accounts", async () => {
     const db = await createDb();
     await enqueueRefreshRequests(db, {
-      kind: accountStatsRefreshKindByPlatform.codeforces,
+      kind: "codeforces.accountStats",
       targetIds: ["missing-account"],
     });
 

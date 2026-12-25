@@ -2,15 +2,12 @@ import { describe, expect, it } from "bun:test";
 import { atcoderAccountStats } from "@hhuacm-dashboard/db/schema/atcoder-account-stats";
 import { user } from "@hhuacm-dashboard/db/schema/auth";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
-
 import type { AtCoderUserHistory } from "../../external/online-judge-sources/atcoder/api";
+import { markAccountStatsRefreshFailed } from "../../refresh/account-stats";
 import { deleteOjAccount, updateOjAccount } from "../oj-account/commands";
 import { updateUserProfile } from "../profile";
 import { createServiceTestDb } from "../test-db";
-import {
-  markAtcoderAccountStatsRefreshFailed,
-  syncAtcoderAccountStats,
-} from "./sync";
+import { syncAtcoderAccountStats } from "./sync";
 
 const createHistoryItem = (
   input: Partial<AtCoderUserHistory[number]>
@@ -59,8 +56,9 @@ describe("AtCoder sync", () => {
         });
         return [createHistoryItem({ NewRating: 1000 })];
       });
-      await markAtcoderAccountStatsRefreshFailed(
+      await markAccountStatsRefreshFailed(
         db,
+        "atcoder",
         account,
         new Error("old request failed")
       );
@@ -87,8 +85,9 @@ describe("AtCoder sync", () => {
         });
         return [createHistoryItem({ NewRating: 2000 })];
       });
-      await markAtcoderAccountStatsRefreshFailed(
+      await markAccountStatsRefreshFailed(
         db,
+        "atcoder",
         account,
         new Error("late failure")
       );
@@ -172,8 +171,9 @@ describe("AtCoder sync", () => {
     await syncAtcoderAccountStats(db, account, fetchedAt, async () => [
       createHistoryItem({ NewRating: 584, Performance: 711 }),
     ]);
-    await markAtcoderAccountStatsRefreshFailed(
+    await markAccountStatsRefreshFailed(
       db,
+      "atcoder",
       account,
       new Error("network failed")
     );

@@ -1,12 +1,8 @@
-import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import type { Database } from "@hhuacm-dashboard/db";
 import { nowcoderAccountStats } from "@hhuacm-dashboard/db/schema/nowcoder-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import { eq } from "drizzle-orm";
 import { nowcoderSource } from "../../external/online-judge-sources/nowcoder/api";
-import {
-  getRefreshErrorMessage,
-  truncateRefreshError,
-} from "../../refresh/policy";
 import { commitOjAccountRefresh } from "../oj-account/commit-refresh";
 import type { OjAccountIdentity } from "../oj-account/queries";
 import { parseNumericUid } from "../oj-account/uid";
@@ -38,25 +34,19 @@ export const syncNowcoderAccountStats = async (
     loadAcceptedPracticeProblemCount({ uid }),
     loadRatingBasic({ uid }),
   ]);
-  const fetchedAt = now;
+  const stats = {
+    acceptedProblemCount,
+    fetchedAt: now,
+    lastError: null,
+    rating: ratingBasic.rating,
+  };
 
   await commitOjAccountRefresh(db, account, async (tx) => {
     await tx
       .insert(nowcoderAccountStats)
-      .values({
-        acceptedProblemCount,
-        accountId: account.id,
-        fetchedAt,
-        lastError: null,
-        rating: ratingBasic.rating,
-      })
+      .values({ accountId: account.id, ...stats })
       .onConflictDoUpdate({
-        set: {
-          acceptedProblemCount,
-          fetchedAt,
-          lastError: null,
-          rating: ratingBasic.rating,
-        },
+        set: stats,
         target: nowcoderAccountStats.accountId,
       });
 
@@ -67,36 +57,4 @@ export const syncNowcoderAccountStats = async (
         .where(eq(userOjAccount.id, account.id));
     }
   });
-};
-
-export const markNowcoderAccountStatsRefreshFailed = async (
-  db: Database,
-  account: OjAccountIdentity,
-  error: unknown
-) => {
-  const lastError = truncateRefreshError(getRefreshErrorMessage(error));
-
-  await commitOjAccountRefresh(db, account, async (tx) => {
-    await tx
-      .insert(nowcoderAccountStats)
-      .values({
-        accountId: account.id,
-        lastError,
-      })
-      .onConflictDoUpdate({
-        set: {
-          lastError,
-        },
-        target: nowcoderAccountStats.accountId,
-      });
-  });
-};
-
-export const deleteNowcoderStats = async (
-  db: Database | DatabaseTransaction,
-  accountId: string
-) => {
-  await db
-    .delete(nowcoderAccountStats)
-    .where(eq(nowcoderAccountStats.accountId, accountId));
 };

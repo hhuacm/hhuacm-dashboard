@@ -1,4 +1,4 @@
-import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import type { Database } from "@hhuacm-dashboard/db";
 import { codeforcesAccountStats } from "@hhuacm-dashboard/db/schema/codeforces-account-stats";
 import { eq } from "drizzle-orm";
 import { ensureAccountStatsRefresh } from "../../refresh/account-stats";
@@ -67,13 +67,4 @@ export const getCodeforcesStatsForProfile = async (
   return serializeCodeforcesStats(currentStats, {
     syncStatus,
   });
-};
-
-export const deleteCodeforcesStats = async (
-  db: Database | DatabaseTransaction,
-  accountId: string
-) => {
-  await db
-    .delete(codeforcesAccountStats)
-    .where(eq(codeforcesAccountStats.accountId, accountId));
 };

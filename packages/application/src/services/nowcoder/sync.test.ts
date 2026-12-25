@@ -2,14 +2,11 @@ import { describe, expect, it } from "bun:test";
 import { user } from "@hhuacm-dashboard/db/schema/auth";
 import { nowcoderAccountStats } from "@hhuacm-dashboard/db/schema/nowcoder-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
-
 import type { NowcoderRatingBasic } from "../../external/online-judge-sources/nowcoder/api";
+import { markAccountStatsRefreshFailed } from "../../refresh/account-stats";
 import { deleteOjAccount, updateOjAccount } from "../oj-account/commands";
 import { createServiceTestDb } from "../test-db";
-import {
-  markNowcoderAccountStatsRefreshFailed,
-  syncNowcoderAccountStats,
-} from "./sync";
+import { syncNowcoderAccountStats } from "./sync";
 
 const createRatingBasic = (
   input: Partial<NowcoderRatingBasic> = {}
@@ -60,8 +57,9 @@ describe("Nowcoder sync", () => {
           return createRatingBasic();
         },
       });
-      await markNowcoderAccountStatsRefreshFailed(
+      await markAccountStatsRefreshFailed(
         db,
+        "nowcoder",
         account,
         new Error("old request failed")
       );
@@ -103,8 +101,9 @@ describe("Nowcoder sync", () => {
       loadAcceptedPracticeProblemCount: async () => 312,
       loadRatingBasic: async () => createRatingBasic({ rating: 1609 }),
     });
-    await markNowcoderAccountStatsRefreshFailed(
+    await markAccountStatsRefreshFailed(
       db,
+      "nowcoder",
       { ...account, handle: "F0rL1ght" },
       new Error("network failed")
     );

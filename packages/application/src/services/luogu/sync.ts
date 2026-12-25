@@ -8,10 +8,6 @@ import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import { eq } from "drizzle-orm";
 import type { LuoguPracticePageData } from "../../external/online-judge-sources/luogu/api";
 import { luoguSource } from "../../external/online-judge-sources/luogu/api";
-import {
-  getRefreshErrorMessage,
-  truncateRefreshError,
-} from "../../refresh/policy";
 import { commitOjAccountRefresh } from "../oj-account/commit-refresh";
 import type { OjAccountIdentity } from "../oj-account/queries";
 import { parseNumericUid } from "../oj-account/uid";
@@ -74,39 +70,4 @@ export const syncLuoguAccountStats = async (
         target: luoguAccountStats.accountId,
       });
   });
-};
-
-export const markLuoguAccountStatsRefreshFailed = async (
-  db: Database,
-  account: OjAccountIdentity,
-  error: unknown
-) => {
-  const lastError = truncateRefreshError(getRefreshErrorMessage(error));
-
-  await commitOjAccountRefresh(db, account, async (tx) => {
-    await tx
-      .insert(luoguAccountStats)
-      .values({
-        accountId: account.id,
-        lastError,
-      })
-      .onConflictDoUpdate({
-        set: {
-          lastError,
-        },
-        target: luoguAccountStats.accountId,
-      });
-  });
-};
-
-export const deleteLuoguStats = async (
-  db: Database | DatabaseTransaction,
-  accountId: string
-) => {
-  await db
-    .delete(luoguAcceptedProblem)
-    .where(eq(luoguAcceptedProblem.accountId, accountId));
-  await db
-    .delete(luoguAccountStats)
-    .where(eq(luoguAccountStats.accountId, accountId));
 };

@@ -6,14 +6,11 @@ import {
 } from "@hhuacm-dashboard/db/schema/luogu-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import { eq } from "drizzle-orm";
-
 import type { LuoguPracticePageData } from "../../external/online-judge-sources/luogu/api";
+import { markAccountStatsRefreshFailed } from "../../refresh/account-stats";
 import { deleteOjAccount, updateOjAccount } from "../oj-account/commands";
 import { createServiceTestDb } from "../test-db";
-import {
-  markLuoguAccountStatsRefreshFailed,
-  syncLuoguAccountStats,
-} from "./sync";
+import { syncLuoguAccountStats } from "./sync";
 
 const createPractice = (
   passed: LuoguPracticePageData["passed"],
@@ -66,8 +63,9 @@ describe("Luogu sync", () => {
           { difficulty: 1, name: "Old problem", pid: "P1001", type: "P" },
         ]);
       });
-      await markLuoguAccountStatsRefreshFailed(
+      await markAccountStatsRefreshFailed(
         db,
+        "luogu",
         account,
         new Error("old request failed")
       );
@@ -194,8 +192,9 @@ describe("Luogu sync", () => {
         { difficulty: 1, name: "A+B Problem", pid: "P1001", type: "P" },
       ])
     );
-    await markLuoguAccountStatsRefreshFailed(
+    await markAccountStatsRefreshFailed(
       db,
+      "luogu",
       account,
       new Error("network failed")
     );

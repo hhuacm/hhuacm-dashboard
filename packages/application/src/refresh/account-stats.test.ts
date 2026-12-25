@@ -16,7 +16,6 @@ import { eq } from "drizzle-orm";
 import { createServiceTestDb } from "../services/test-db";
 import {
   accountStatsRefreshHandlers,
-  accountStatsRefreshKindByPlatform,
   enqueueDueAccountStatsRequests,
   ensureAccountStatsRefreshes,
 } from "./account-stats";
@@ -199,8 +198,7 @@ describe("account stats refresh scheduling", () => {
     const expected = ojPlatforms
       .flatMap((platform) =>
         ["active", "expired", "selection"].map(
-          (state) =>
-            `${accountStatsRefreshKindByPlatform[platform]}:account-${platform}-${state}`
+          (state) => `${platform}.accountStats:account-${platform}-${state}`
         )
       )
       .toSorted();
@@ -228,7 +226,7 @@ describe("account stats refresh handling", () => {
     });
 
     await expect(
-      accountStatsRefreshHandlers[accountStatsRefreshKindByPlatform.luogu](
+      accountStatsRefreshHandlers["luogu.accountStats"](
         db,
         "account-luogu-failure"
       )

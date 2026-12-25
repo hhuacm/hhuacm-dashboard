@@ -5,27 +5,25 @@ import { currentMember } from "@hhuacm-dashboard/db/schema/current-member";
 import { luoguAccountStats } from "@hhuacm-dashboard/db/schema/luogu-account-stats";
 import { nowcoderAccountStats } from "@hhuacm-dashboard/db/schema/nowcoder-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
-import type { OjPlatform, RefreshSyncStatus } from "@hhuacm-dashboard/domain";
+import {
+  type OjPlatform,
+  ojPlatforms,
+  type RefreshSyncStatus,
+} from "@hhuacm-dashboard/domain";
 import { and, eq, isNull, lte, or } from "drizzle-orm";
-import type { AnySQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
-import {
-  markAtcoderAccountStatsRefreshFailed,
-  syncAtcoderAccountStats,
-} from "../services/atcoder/sync";
-import {
-  markCodeforcesAccountStatsRefreshFailed,
-  syncCodeforcesAccountStats,
-} from "../services/codeforces/sync";
-import {
-  markLuoguAccountStatsRefreshFailed,
-  syncLuoguAccountStats,
-} from "../services/luogu/sync";
-import {
-  markNowcoderAccountStatsRefreshFailed,
-  syncNowcoderAccountStats,
-} from "../services/nowcoder/sync";
+import type { SQLiteTable } from "drizzle-orm/sqlite-core";
+import { syncAtcoderAccountStats } from "../services/atcoder/sync";
+import { syncCodeforcesAccountStats } from "../services/codeforces/sync";
+import { syncLuoguAccountStats } from "../services/luogu/sync";
+import { syncNowcoderAccountStats } from "../services/nowcoder/sync";
+import { commitOjAccountRefresh } from "../services/oj-account/commit-refresh";
 import type { OjAccountIdentity } from "../services/oj-account/queries";
-import { refreshDefaults, shouldRefreshOnRead } from "./policy";
+import {
+  getRefreshErrorMessage,
+  refreshDefaults,
+  shouldRefreshOnRead,
+  truncateRefreshError,
+} from "./policy";
 import {
   enqueueRefreshRequests,
   getQueuedRefreshTargetIds,
@@ -33,12 +31,35 @@ import {
 } from "./request-store";
 import { getRefreshSyncStatus } from "./sync-status";
 
-export const accountStatsRefreshKindByPlatform = {
-  atcoder: "atcoder.accountStats",
-  codeforces: "codeforces.accountStats",
-  luogu: "luogu.accountStats",
-  nowcoder: "nowcoder.accountStats",
-} as const satisfies Record<OjPlatform, RefreshRequestKind>;
+export const accountStatsByPlatform = {
+  atcoder: {
+    kind: "atcoder.accountStats",
+    table: atcoderAccountStats,
+    sync: syncAtcoderAccountStats,
+  },
+  codeforces: {
+    kind: "codeforces.accountStats",
+    table: codeforcesAccountStats,
+    sync: syncCodeforcesAccountStats,
+  },
+  luogu: {
+    kind: "luogu.accountStats",
+    table: luoguAccountStats,
+    sync: syncLuoguAccountStats,
+  },
+  nowcoder: {
+    kind: "nowcoder.accountStats",
+    table: nowcoderAccountStats,
+    sync: syncNowcoderAccountStats,
+  },
+} as const satisfies Record<
+  OjPlatform,
+  {
+    kind: RefreshRequestKind;
+    table: SQLiteTable;
+    sync: (db: Database, account: OjAccountIdentity) => Promise<void>;
+  }
+>;
 
 interface AccountStatsRefreshSnapshot {
   accountId: string;
@@ -76,7 +97,7 @@ export const requestAccountStatsOnRead = (
   { accounts, platform, now = new Date() }: AccountStatsRefreshInput
 ) =>
   enqueueRefreshRequests(db, {
-    kind: accountStatsRefreshKindByPlatform[platform],
+    kind: accountStatsByPlatform[platform].kind,
     targetIds: accounts
       .filter((account) =>
         shouldRefreshOnRead(account, now, refreshDefaults.accountStatsTtlMs)
@@ -90,7 +111,7 @@ export const ensureAccountStatsRefreshes = async (
 ): Promise<AccountStatsRefreshStatuses> => {
   await requestAccountStatsOnRead(db, input);
   const queuedAccountIds = await getQueuedRefreshTargetIds(db, {
-    kind: accountStatsRefreshKindByPlatform[input.platform],
+    kind: accountStatsByPlatform[input.platform].kind,
     targetIds: input.accounts.map((account) => account.accountId),
   });
   return {
@@ -103,24 +124,21 @@ export const ensureAccountStatsRefreshes = async (
   };
 };
 
-type AccountStatsRefreshHandler = (
+export const markAccountStatsRefreshFailed = async (
   db: Database,
-  targetId: string
-) => Promise<void>;
-
-type AccountStatsEffect = (
-  db: Database,
-  account: OjAccountIdentity
-) => Promise<void>;
-
-interface AccountStatsRefreshDefinition {
-  accountId: AnySQLiteColumn;
-  fetchedAt: AnySQLiteColumn;
-  handler: AccountStatsRefreshHandler;
-  kind: (typeof accountStatsRefreshKindByPlatform)[OjPlatform];
-  platform: OjPlatform;
-  table: SQLiteTable;
-}
+  platform: OjPlatform,
+  account: OjAccountIdentity,
+  error: unknown
+) => {
+  const { table } = accountStatsByPlatform[platform];
+  const lastError = truncateRefreshError(getRefreshErrorMessage(error));
+  await commitOjAccountRefresh(db, account, async (tx) => {
+    await tx
+      .insert(table)
+      .values({ accountId: account.id, lastError })
+      .onConflictDoUpdate({ target: table.accountId, set: { lastError } });
+  });
+};
 
 const accountFields = {
   externalId: userOjAccount.externalId,
@@ -128,16 +146,8 @@ const accountFields = {
   id: userOjAccount.id,
 } as const;
 
-const createAccountStatsRefreshHandler = (options: {
-  markFailed: (
-    db: Database,
-    account: OjAccountIdentity,
-    error: unknown
-  ) => Promise<void>;
-  platform: OjPlatform;
-  sync: AccountStatsEffect;
-}): AccountStatsRefreshHandler =>
-  async function handleAccountStatsRefresh(db, targetId) {
+const createAccountStatsRefreshHandler =
+  (platform: OjPlatform) => async (db: Database, targetId: string) => {
     const [account] = await db
       .select(accountFields)
       .from(userOjAccount)
@@ -145,7 +155,7 @@ const createAccountStatsRefreshHandler = (options: {
       .where(
         and(
           eq(userOjAccount.id, targetId),
-          eq(userOjAccount.platform, options.platform)
+          eq(userOjAccount.platform, platform)
         )
       )
       .limit(1);
@@ -155,103 +165,45 @@ const createAccountStatsRefreshHandler = (options: {
     }
 
     try {
-      await options.sync(db, account);
+      await accountStatsByPlatform[platform].sync(db, account);
     } catch (error) {
-      await options.markFailed(db, account, error);
+      await markAccountStatsRefreshFailed(db, platform, account, error);
     }
   };
 
-const accountStatsRefreshDefinitions = {
-  atcoder: {
-    accountId: atcoderAccountStats.accountId,
-    fetchedAt: atcoderAccountStats.fetchedAt,
-    handler: createAccountStatsRefreshHandler({
-      markFailed: markAtcoderAccountStatsRefreshFailed,
-      platform: "atcoder",
-      sync: syncAtcoderAccountStats,
-    }),
-    kind: accountStatsRefreshKindByPlatform.atcoder,
-    platform: "atcoder",
-    table: atcoderAccountStats,
-  },
-  codeforces: {
-    accountId: codeforcesAccountStats.accountId,
-    fetchedAt: codeforcesAccountStats.fetchedAt,
-    handler: createAccountStatsRefreshHandler({
-      markFailed: markCodeforcesAccountStatsRefreshFailed,
-      platform: "codeforces",
-      sync: syncCodeforcesAccountStats,
-    }),
-    kind: accountStatsRefreshKindByPlatform.codeforces,
-    platform: "codeforces",
-    table: codeforcesAccountStats,
-  },
-  luogu: {
-    accountId: luoguAccountStats.accountId,
-    fetchedAt: luoguAccountStats.fetchedAt,
-    handler: createAccountStatsRefreshHandler({
-      markFailed: markLuoguAccountStatsRefreshFailed,
-      platform: "luogu",
-      sync: syncLuoguAccountStats,
-    }),
-    kind: accountStatsRefreshKindByPlatform.luogu,
-    platform: "luogu",
-    table: luoguAccountStats,
-  },
-  nowcoder: {
-    accountId: nowcoderAccountStats.accountId,
-    fetchedAt: nowcoderAccountStats.fetchedAt,
-    handler: createAccountStatsRefreshHandler({
-      markFailed: markNowcoderAccountStatsRefreshFailed,
-      platform: "nowcoder",
-      sync: syncNowcoderAccountStats,
-    }),
-    kind: accountStatsRefreshKindByPlatform.nowcoder,
-    platform: "nowcoder",
-    table: nowcoderAccountStats,
-  },
-} as const satisfies Record<OjPlatform, AccountStatsRefreshDefinition>;
-
 export const accountStatsRefreshHandlers = {
-  [accountStatsRefreshKindByPlatform.atcoder]:
-    accountStatsRefreshDefinitions.atcoder.handler,
-  [accountStatsRefreshKindByPlatform.codeforces]:
-    accountStatsRefreshDefinitions.codeforces.handler,
-  [accountStatsRefreshKindByPlatform.luogu]:
-    accountStatsRefreshDefinitions.luogu.handler,
-  [accountStatsRefreshKindByPlatform.nowcoder]:
-    accountStatsRefreshDefinitions.nowcoder.handler,
-};
-
-const enqueueDueAccountStatsRequestsForPlatform = async (
-  db: Database,
-  now: Date,
-  definition: AccountStatsRefreshDefinition
-) => {
-  const dueBefore = new Date(now.getTime() - refreshDefaults.accountStatsTtlMs);
-  const dueAccounts = await db
-    .select({ id: userOjAccount.id })
-    .from(userOjAccount)
-    .innerJoin(currentMember, eq(currentMember.userId, userOjAccount.userId))
-    .leftJoin(definition.table, eq(definition.accountId, userOjAccount.id))
-    .where(
-      and(
-        eq(userOjAccount.platform, definition.platform),
-        or(isNull(definition.fetchedAt), lte(definition.fetchedAt, dueBefore))
-      )
-    );
-
-  await enqueueRefreshRequests(db, {
-    kind: definition.kind,
-    targetIds: dueAccounts.map((account) => account.id),
-  });
+  [accountStatsByPlatform.atcoder.kind]:
+    createAccountStatsRefreshHandler("atcoder"),
+  [accountStatsByPlatform.codeforces.kind]:
+    createAccountStatsRefreshHandler("codeforces"),
+  [accountStatsByPlatform.luogu.kind]:
+    createAccountStatsRefreshHandler("luogu"),
+  [accountStatsByPlatform.nowcoder.kind]:
+    createAccountStatsRefreshHandler("nowcoder"),
 };
 
 export const enqueueDueAccountStatsRequests = async (
   db: Database,
   now: Date
 ) => {
-  for (const definition of Object.values(accountStatsRefreshDefinitions)) {
-    await enqueueDueAccountStatsRequestsForPlatform(db, now, definition);
+  const dueBefore = new Date(now.getTime() - refreshDefaults.accountStatsTtlMs);
+  for (const platform of ojPlatforms.toSorted()) {
+    const { table, kind } = accountStatsByPlatform[platform];
+    const dueAccounts = await db
+      .select({ id: userOjAccount.id })
+      .from(userOjAccount)
+      .innerJoin(currentMember, eq(currentMember.userId, userOjAccount.userId))
+      .leftJoin(table, eq(table.accountId, userOjAccount.id))
+      .where(
+        and(
+          eq(userOjAccount.platform, platform),
+          or(isNull(table.fetchedAt), lte(table.fetchedAt, dueBefore))
+        )
+      );
+
+    await enqueueRefreshRequests(db, {
+      kind,
+      targetIds: dueAccounts.map((account) => account.id),
+    });
   }
 };

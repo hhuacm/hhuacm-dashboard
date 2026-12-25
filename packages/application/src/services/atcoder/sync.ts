@@ -1,12 +1,7 @@
-import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import type { Database } from "@hhuacm-dashboard/db";
 import { atcoderAccountStats } from "@hhuacm-dashboard/db/schema/atcoder-account-stats";
-import { eq } from "drizzle-orm";
 import type { AtCoderUserHistory } from "../../external/online-judge-sources/atcoder/api";
 import { atcoderSource } from "../../external/online-judge-sources/atcoder/api";
-import {
-  getRefreshErrorMessage,
-  truncateRefreshError,
-} from "../../refresh/policy";
 import { commitOjAccountRefresh } from "../oj-account/commit-refresh";
 import type { OjAccountIdentity } from "../oj-account/queries";
 
@@ -50,58 +45,15 @@ export const syncAtcoderAccountStats = async (
   const summary = summarizeRatedHistory(
     await loadHistory({ userId: account.externalId })
   );
-  const fetchedAt = now;
+  const stats = { ...summary, fetchedAt: now, lastError: null };
 
   await commitOjAccountRefresh(db, account, async (tx) => {
     await tx
       .insert(atcoderAccountStats)
-      .values({
-        accountId: account.id,
-        fetchedAt,
-        lastError: null,
-        rating: summary.rating,
-        recentPerformanceAverage: summary.recentPerformanceAverage,
-      })
+      .values({ accountId: account.id, ...stats })
       .onConflictDoUpdate({
-        set: {
-          fetchedAt,
-          lastError: null,
-          rating: summary.rating,
-          recentPerformanceAverage: summary.recentPerformanceAverage,
-        },
+        set: stats,
         target: atcoderAccountStats.accountId,
       });
   });
-};
-
-export const markAtcoderAccountStatsRefreshFailed = async (
-  db: Database,
-  account: OjAccountIdentity,
-  error: unknown
-) => {
-  const lastError = truncateRefreshError(getRefreshErrorMessage(error));
-
-  await commitOjAccountRefresh(db, account, async (tx) => {
-    await tx
-      .insert(atcoderAccountStats)
-      .values({
-        accountId: account.id,
-        lastError,
-      })
-      .onConflictDoUpdate({
-        set: {
-          lastError,
-        },
-        target: atcoderAccountStats.accountId,
-      });
-  });
-};
-
-export const deleteAtcoderStats = async (
-  db: Database | DatabaseTransaction,
-  accountId: string
-) => {
-  await db
-    .delete(atcoderAccountStats)
-    .where(eq(atcoderAccountStats.accountId, accountId));
 };

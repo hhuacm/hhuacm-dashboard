@@ -2,17 +2,14 @@ import { describe, expect, it } from "bun:test";
 import { user } from "@hhuacm-dashboard/db/schema/auth";
 import { codeforcesAccountStats } from "@hhuacm-dashboard/db/schema/codeforces-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
-
 import type {
   CodeforcesSubmissionResult,
   CodeforcesUserInfoResult,
 } from "../../external/online-judge-sources/codeforces/api";
+import { markAccountStatsRefreshFailed } from "../../refresh/account-stats";
 import { deleteOjAccount, updateOjAccount } from "../oj-account/commands";
 import { createServiceTestDb } from "../test-db";
-import {
-  markCodeforcesAccountStatsRefreshFailed,
-  syncCodeforcesAccountStats,
-} from "./sync";
+import { syncCodeforcesAccountStats } from "./sync";
 
 const toSeconds = (value: string) => Math.floor(Date.parse(value) / 1000);
 
@@ -88,8 +85,9 @@ describe("Codeforces sync", () => {
           return [createSubmission({ contestId: 1 })];
         },
       });
-      await markCodeforcesAccountStatsRefreshFailed(
+      await markAccountStatsRefreshFailed(
         db,
+        "codeforces",
         account,
         new Error("old request failed")
       );
@@ -181,8 +179,9 @@ describe("Codeforces sync", () => {
       }
     );
     const [syncedStats] = await db.select().from(codeforcesAccountStats);
-    await markCodeforcesAccountStatsRefreshFailed(
+    await markAccountStatsRefreshFailed(
       db,
+      "codeforces",
       { ...account, handle: "tourist" },
       new Error("network failed")
     );

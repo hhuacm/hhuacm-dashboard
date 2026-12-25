@@ -1,8 +1,9 @@
 import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
 import { currentMember } from "@hhuacm-dashboard/db/schema/current-member";
+import { luoguAcceptedProblem } from "@hhuacm-dashboard/db/schema/luogu-account-stats";
 import type { OjPlatform } from "@hhuacm-dashboard/domain";
 import { eq } from "drizzle-orm";
-import { accountStatsRefreshKindByPlatform } from "../../refresh/account-stats";
+import { accountStatsByPlatform } from "../../refresh/account-stats";
 import {
   deleteRefreshRequest,
   enqueueRefreshRequests,
@@ -10,10 +11,6 @@ import {
   type RefreshRequestKind,
 } from "../../refresh/request-store";
 import { userAwardsFromLuoguRefreshKind } from "../../refresh/user-awards";
-import { deleteAtcoderStats } from "../atcoder/sync";
-import { deleteCodeforcesStats } from "../codeforces/stats-cache";
-import { deleteLuoguStats } from "../luogu/sync";
-import { deleteNowcoderStats } from "../nowcoder/sync";
 import { deleteLuoguUserAwards } from "../profile-awards";
 import { listInternalOjAccountsByUserId } from "./queries";
 
@@ -22,43 +19,16 @@ export interface AccountStatsEffectTarget {
   platform: OjPlatform;
 }
 
-type AccountStatsEffect = (
-  db: Database | DatabaseTransaction,
-  accountId: string
-) => Promise<void>;
-
-interface AccountStatsEffects {
-  clearStats: AccountStatsEffect;
-  refreshKinds: readonly RefreshRequestKind[];
-}
-
-const accountStatsEffects = {
-  atcoder: {
-    clearStats: deleteAtcoderStats,
-    refreshKinds: [accountStatsRefreshKindByPlatform.atcoder],
-  },
-  codeforces: {
-    clearStats: deleteCodeforcesStats,
-    refreshKinds: [accountStatsRefreshKindByPlatform.codeforces],
-  },
-  luogu: {
-    clearStats: deleteLuoguStats,
-    refreshKinds: [
-      accountStatsRefreshKindByPlatform.luogu,
-      userAwardsFromLuoguRefreshKind,
-    ],
-  },
-  nowcoder: {
-    clearStats: deleteNowcoderStats,
-    refreshKinds: [accountStatsRefreshKindByPlatform.nowcoder],
-  },
-} satisfies Record<OjPlatform, AccountStatsEffects>;
+const refreshKinds = (platform: OjPlatform): RefreshRequestKind[] => {
+  const { kind } = accountStatsByPlatform[platform];
+  return platform === "luogu" ? [kind, userAwardsFromLuoguRefreshKind] : [kind];
+};
 
 const clearOjAccountRefreshRequests = async (
   db: RefreshQueueDatabase,
   account: AccountStatsEffectTarget
 ) => {
-  for (const kind of accountStatsEffects[account.platform].refreshKinds) {
+  for (const kind of refreshKinds(account.platform)) {
     await deleteRefreshRequest(db, {
       kind,
       targetId: account.id,
@@ -71,9 +41,13 @@ export const resetOjAccountStatsEffects = async (
   account: AccountStatsEffectTarget,
   userId: string
 ) => {
-  await accountStatsEffects[account.platform].clearStats(db, account.id);
+  const { table } = accountStatsByPlatform[account.platform];
+  await db.delete(table).where(eq(table.accountId, account.id));
 
   if (account.platform === "luogu") {
+    await db
+      .delete(luoguAcceptedProblem)
+      .where(eq(luoguAcceptedProblem.accountId, account.id));
     await deleteLuoguUserAwards(db, userId);
   }
 
@@ -110,7 +84,7 @@ export const requestOjAccountRefreshEffectsIfNeeded = async (
     return;
   }
 
-  for (const kind of accountStatsEffects[account.platform].refreshKinds) {
+  for (const kind of refreshKinds(account.platform)) {
     await enqueueRefreshRequests(db, {
       kind,
       targetIds: [account.id],

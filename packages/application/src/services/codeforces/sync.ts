@@ -7,20 +7,11 @@ import type {
   CodeforcesUserInfoResult,
 } from "../../external/online-judge-sources/codeforces/api";
 import { codeforcesSource } from "../../external/online-judge-sources/codeforces/api";
-import {
-  getRefreshErrorMessage,
-  truncateRefreshError,
-} from "../../refresh/policy";
 import { commitOjAccountRefresh } from "../oj-account/commit-refresh";
 import { summarizeAcceptedProblems } from "./summary";
 import type { CodeforcesAccount } from "./types";
 
 const oneMonthSeconds = 30 * 24 * 60 * 60;
-
-interface CodeforcesStatsLoaders {
-  loadUserInfo?: typeof codeforcesSource.userInfo;
-  loadUserStatus?: typeof codeforcesSource.userStatus;
-}
 
 const selectCodeforcesUserInfo = (
   userInfoList: CodeforcesUserInfoResult,
@@ -39,7 +30,10 @@ export const syncCodeforcesAccountStats = async (
   db: Database,
   account: CodeforcesAccount,
   now = new Date(),
-  loaders: CodeforcesStatsLoaders = {}
+  loaders: {
+    loadUserInfo?: typeof codeforcesSource.userInfo;
+    loadUserStatus?: typeof codeforcesSource.userStatus;
+  } = {}
 ) => {
   const loadUserInfo = loaders.loadUserInfo ?? codeforcesSource.userInfo;
   const loadUserStatus = loaders.loadUserStatus ?? codeforcesSource.userStatus;
@@ -57,35 +51,27 @@ export const syncCodeforcesAccountStats = async (
   const summary = summarizeAcceptedProblems(submissions, {
     acceptedSinceSeconds: nowSeconds - oneMonthSeconds,
   });
-  const fetchedAt = new Date();
   const lastOnlineAt =
     userInfo.lastOnlineTimeSeconds === undefined
       ? null
       : new Date(userInfo.lastOnlineTimeSeconds * 1000);
 
+  const stats = {
+    acceptedProblemCount: summary.acceptedProblemCount,
+    acceptedProblemCountInMonth: summary.acceptedProblemCountSince,
+    fetchedAt: new Date(),
+    lastError: null,
+    lastOnlineAt,
+    maxRating: userInfo.maxRating ?? null,
+    rating: userInfo.rating ?? null,
+  };
+
   await commitOjAccountRefresh(db, account, async (tx) => {
     await tx
       .insert(codeforcesAccountStats)
-      .values({
-        acceptedProblemCount: summary.acceptedProblemCount,
-        acceptedProblemCountInMonth: summary.acceptedProblemCountSince,
-        accountId: account.id,
-        fetchedAt,
-        lastError: null,
-        lastOnlineAt,
-        maxRating: userInfo.maxRating ?? null,
-        rating: userInfo.rating ?? null,
-      })
+      .values({ accountId: account.id, ...stats })
       .onConflictDoUpdate({
-        set: {
-          acceptedProblemCount: summary.acceptedProblemCount,
-          acceptedProblemCountInMonth: summary.acceptedProblemCountSince,
-          fetchedAt,
-          lastError: null,
-          lastOnlineAt,
-          maxRating: userInfo.maxRating ?? null,
-          rating: userInfo.rating ?? null,
-        },
+        set: stats,
         target: codeforcesAccountStats.accountId,
       });
 
@@ -95,28 +81,5 @@ export const syncCodeforcesAccountStats = async (
         .set({ handle: userInfo.handle })
         .where(eq(userOjAccount.id, account.id));
     }
-  });
-};
-
-export const markCodeforcesAccountStatsRefreshFailed = async (
-  db: Database,
-  account: CodeforcesAccount,
-  error: unknown
-) => {
-  const lastError = truncateRefreshError(getRefreshErrorMessage(error));
-
-  await commitOjAccountRefresh(db, account, async (tx) => {
-    await tx
-      .insert(codeforcesAccountStats)
-      .values({
-        accountId: account.id,
-        lastError,
-      })
-      .onConflictDoUpdate({
-        set: {
-          lastError,
-        },
-        target: codeforcesAccountStats.accountId,
-      });
   });
 };
