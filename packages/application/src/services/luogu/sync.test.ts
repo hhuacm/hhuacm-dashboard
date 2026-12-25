@@ -121,6 +121,35 @@ describe("Luogu sync", () => {
     expect(problems).toHaveLength(3);
   });
 
+  it("uses the last entry for each PID in both details and stats", async () => {
+    const db = await createServiceTestDb();
+    const account = await createLuoguAccount(db);
+
+    await syncLuoguAccountStats(db, account, new Date(), async () =>
+      createPractice(
+        [
+          { difficulty: 1, name: "Old title", pid: "P1001", type: "P" },
+          { difficulty: 2, name: "Another", pid: "P1002", type: "P" },
+          { difficulty: 5, name: "New title", pid: "P1001", type: "P" },
+        ],
+        null
+      )
+    );
+
+    const problems = await db.select().from(luoguAcceptedProblem);
+    expect(problems).toHaveLength(2);
+    expect(problems.find((problem) => problem.pid === "P1001")).toMatchObject({
+      difficulty: 5,
+      name: "New title",
+    });
+    const [stats] = await db.select().from(luoguAccountStats);
+    expect(stats).toMatchObject({
+      acceptedProblemCount: 2,
+      acceptedWeightedScore: 7,
+      averageAcceptedDifficulty: 3.5,
+    });
+  });
+
   it("replaces accepted problem snapshots on successful sync", async () => {
     const db = await createServiceTestDb();
     const account = await createLuoguAccount(db);

@@ -14,17 +14,11 @@ import {
 import { commitOjAccountRefresh } from "../oj-account/commit-refresh";
 import type { OjAccountIdentity } from "../oj-account/queries";
 import { parseNumericUid } from "../oj-account/uid";
-import { summarizeLuoguPracticeStats } from "./summary";
+import { summarizeLuoguPractice } from "./summary";
 
 type LuoguPracticeLoader = typeof luoguSource.practice;
 
 const acceptedProblemChunkSize = 300;
-
-interface LuoguPracticeStatsFields {
-  passed: LuoguPracticePageData["passed"];
-  passedProblemCount: LuoguPracticePageData["user"]["passedProblemCount"];
-  userName: LuoguPracticePageData["user"]["name"];
-}
 
 const chunks = <T>(items: T[], size: number) => {
   const result: T[][] = [];
@@ -36,31 +30,16 @@ const chunks = <T>(items: T[], size: number) => {
   return result;
 };
 
-const selectLuoguPracticeStatsFields = (
-  practice: LuoguPracticePageData
-): LuoguPracticeStatsFields => ({
-  passed: practice.passed,
-  passedProblemCount: practice.user.passedProblemCount,
-  userName: practice.user.name,
-});
-
 const writeAcceptedProblems = async (
   tx: DatabaseTransaction,
   account: OjAccountIdentity,
-  practice: LuoguPracticeStatsFields
+  problems: LuoguPracticePageData["passed"]
 ) => {
-  const problemsByPid = new Map(
-    practice.passed.map((problem) => [problem.pid, problem])
-  );
-
   await tx
     .delete(luoguAcceptedProblem)
     .where(eq(luoguAcceptedProblem.accountId, account.id));
 
-  for (const chunk of chunks(
-    [...problemsByPid.values()],
-    acceptedProblemChunkSize
-  )) {
+  for (const chunk of chunks(problems, acceptedProblemChunkSize)) {
     await tx.insert(luoguAcceptedProblem).values(
       chunk.map((problem) => ({
         accountId: account.id,
@@ -85,12 +64,11 @@ export const syncLuoguAccountStats = async (
     throw new Error("Luogu UID is missing");
   }
 
-  const practice = selectLuoguPracticeStatsFields(await loadPractice({ uid }));
-  const summary = summarizeLuoguPracticeStats(practice);
-  const fetchedAt = now;
+  const practice = summarizeLuoguPractice(await loadPractice({ uid }));
+  const stats = { ...practice.stats, fetchedAt: now, lastError: null };
 
   await commitOjAccountRefresh(db, account, async (tx) => {
-    await writeAcceptedProblems(tx, account, practice);
+    await writeAcceptedProblems(tx, account, practice.problems);
 
     if (account.handle !== practice.userName) {
       await tx
@@ -101,22 +79,9 @@ export const syncLuoguAccountStats = async (
 
     await tx
       .insert(luoguAccountStats)
-      .values({
-        acceptedProblemCount: summary.acceptedProblemCount,
-        acceptedWeightedScore: summary.acceptedWeightedScore,
-        accountId: account.id,
-        averageAcceptedDifficulty: summary.averageAcceptedDifficulty,
-        fetchedAt,
-        lastError: null,
-      })
+      .values({ accountId: account.id, ...stats })
       .onConflictDoUpdate({
-        set: {
-          acceptedProblemCount: summary.acceptedProblemCount,
-          acceptedWeightedScore: summary.acceptedWeightedScore,
-          averageAcceptedDifficulty: summary.averageAcceptedDifficulty,
-          fetchedAt,
-          lastError: null,
-        },
+        set: stats,
         target: luoguAccountStats.accountId,
       });
   });
