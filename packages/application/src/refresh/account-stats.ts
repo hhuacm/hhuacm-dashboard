@@ -65,28 +65,32 @@ export const ensureAccountStatsRefresh = async (
     })
   ).syncStatusOf(input);
 
-export const ensureAccountStatsRefreshes = async (
-  db: Database,
-  input: {
-    accounts: readonly AccountStatsRefreshSnapshot[];
-    now?: Date;
-    platform: OjPlatform;
-  }
-): Promise<AccountStatsRefreshStatuses> => {
-  const kind = accountStatsRefreshKindByPlatform[input.platform];
-  const now = input.now ?? new Date();
+interface AccountStatsRefreshInput {
+  accounts: readonly AccountStatsRefreshSnapshot[];
+  now?: Date;
+  platform: OjPlatform;
+}
 
-  await enqueueRefreshRequests(db, {
-    kind,
-    targetIds: input.accounts
+export const requestAccountStatsOnRead = (
+  db: Database,
+  { accounts, platform, now = new Date() }: AccountStatsRefreshInput
+) =>
+  enqueueRefreshRequests(db, {
+    kind: accountStatsRefreshKindByPlatform[platform],
+    targetIds: accounts
       .filter((account) =>
         shouldRefreshOnRead(account, now, refreshDefaults.accountStatsTtlMs)
       )
       .map((account) => account.accountId),
   });
 
+export const ensureAccountStatsRefreshes = async (
+  db: Database,
+  input: AccountStatsRefreshInput
+): Promise<AccountStatsRefreshStatuses> => {
+  await requestAccountStatsOnRead(db, input);
   const queuedAccountIds = await getQueuedRefreshTargetIds(db, {
-    kind,
+    kind: accountStatsRefreshKindByPlatform[input.platform],
     targetIds: input.accounts.map((account) => account.accountId),
   });
   return {

@@ -195,6 +195,61 @@ describe("problem sets", () => {
     expect(item?.completedProblemCount).toBe(1);
   });
 
+  it("distinguishes unknown, zero and partial progress without refreshing inactive viewers", async () => {
+    const db = await createServiceTestDb();
+    const first = await createProblemSet(db, {
+      title: "甲",
+      descriptionMarkdown: "",
+      pids: ["P1", "P2"],
+    });
+    const second = await createProblemSet(db, {
+      title: "乙",
+      descriptionMarkdown: "",
+      pids: ["P2"],
+    });
+    await createLuoguUser(db, { id: "pending" });
+    await createLuoguUser(db, {
+      id: "retired",
+      memberStatus: "retired",
+      fetchedAt: new Date(0),
+    });
+    await createAcceptedProblem(db, {
+      accountId: "account-retired",
+      pid: "P1",
+    });
+    await createLuoguUser(db, { id: "other", fetchedAt: new Date() });
+    await createAcceptedProblem(db, { accountId: "account-other", pid: "P2" });
+
+    for (const currentUserId of [null, "pending"]) {
+      const rows = await listProblemSets(db, { currentUserId });
+      expect(rows.map((row) => row.completedProblemCount)).toEqual([
+        null,
+        null,
+      ]);
+    }
+    const rows = await listProblemSets(db, { currentUserId: "retired" });
+    const counts = new Map(
+      rows.map((row) => [row.id, row.completedProblemCount])
+    );
+    expect(counts.get(first.id)).toBe(1);
+    expect(counts.get(second.id)).toBe(0);
+    const detail = await getProblemSet(db, {
+      currentUserId: "retired",
+      id: first.id,
+    });
+    expect(detail.problems.map((problem) => problem.accepted)).toEqual([
+      true,
+      false,
+    ]);
+    const requests = await db
+      .select()
+      .from(refreshRequest)
+      .where(eq(refreshRequest.kind, "luogu.accountStats"));
+    expect(requests.map((request) => request.targetId)).toEqual([
+      "account-pending",
+    ]);
+  });
+
   it("enqueues missing problem detail refreshes when reading a problem set", async () => {
     const db = await createServiceTestDb();
     const created = await createProblemSet(db, {

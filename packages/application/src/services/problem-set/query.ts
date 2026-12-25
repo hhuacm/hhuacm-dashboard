@@ -1,19 +1,18 @@
 import type { Database } from "@hhuacm-dashboard/db";
 import { currentMember } from "@hhuacm-dashboard/db/schema/current-member";
-import { luoguAcceptedProblem } from "@hhuacm-dashboard/db/schema/luogu-account-stats";
+import {
+  luoguAcceptedProblem,
+  luoguAccountStats,
+} from "@hhuacm-dashboard/db/schema/luogu-account-stats";
 import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 import {
   problemSet,
   problemSetProblem,
 } from "@hhuacm-dashboard/db/schema/problem-set";
-import { and, asc, count, eq } from "drizzle-orm";
+import { and, asc, count, eq, inArray, sql } from "drizzle-orm";
 import { ApplicationError } from "../../errors";
+import { requestAccountStatsOnRead } from "../../refresh/account-stats";
 import { enqueueLuoguProblemDetailsJobs } from "../../refresh/jobs/luogu-problem-details";
-import {
-  attachAcceptedStatus,
-  getCurrentLuoguCompletionSource,
-} from "./completion";
-
 import {
   problemFields,
   problemSetFields,
@@ -38,32 +37,62 @@ const getProblemSetOrThrow = async (db: Database, id: string) => {
   return item;
 };
 
-const getProblemSetProblems = (db: Database, problemSetId: string) =>
-  db
-    .select(problemFields)
-    .from(problemSetProblem)
-    .where(eq(problemSetProblem.problemSetId, problemSetId))
-    .orderBy(asc(problemSetProblem.sortOrder));
-
-const requestMissingProblemDetailsRefreshes = async (
+const getViewerProgressAccountId = async (
   db: Database,
-  problems: Awaited<ReturnType<typeof getProblemSetProblems>>
+  userId: string | null
 ) => {
-  const missingDetailPids = problems
-    .filter((problem) => problem.title === null || problem.difficulty === null)
-    .map((problem) => problem.pid);
-
-  await enqueueLuoguProblemDetailsJobs(db, missingDetailPids);
+  if (userId === null) {
+    return null;
+  }
+  const account = await db
+    .select({
+      accountId: userOjAccount.id,
+      currentMemberId: currentMember.userId,
+      fetchedAt: luoguAccountStats.fetchedAt,
+      lastError: luoguAccountStats.lastError,
+    })
+    .from(userOjAccount)
+    .leftJoin(currentMember, eq(currentMember.userId, userOjAccount.userId))
+    .leftJoin(
+      luoguAccountStats,
+      eq(luoguAccountStats.accountId, userOjAccount.id)
+    )
+    .where(
+      and(eq(userOjAccount.userId, userId), eq(userOjAccount.platform, "luogu"))
+    )
+    .get();
+  if (account?.currentMemberId) {
+    await requestAccountStatsOnRead(db, {
+      accounts: [account],
+      platform: "luogu",
+    });
+  }
+  // A missing snapshot means progress is unknown, even with a bound account.
+  return account?.fetchedAt ? account.accountId : null;
 };
+
+const acceptedByViewer = (db: Database, accountId: string) =>
+  inArray(
+    problemSetProblem.pid,
+    db
+      .select({ pid: luoguAcceptedProblem.pid })
+      .from(luoguAcceptedProblem)
+      .where(eq(luoguAcceptedProblem.accountId, accountId))
+  );
 
 export const listProblemSets = async (
   db: Database,
   input: { currentUserId: null | string }
 ) => {
+  const accountId = await getViewerProgressAccountId(db, input.currentUserId);
   const rows = await db
     .select({
       ...problemSetFields,
       problemCount: count(problemSetProblem.pid),
+      completedProblemCount:
+        accountId === null
+          ? sql<null>`null`
+          : sql<number>`count(*) filter (where ${acceptedByViewer(db, accountId)})`,
     })
     .from(problemSet)
     .leftJoin(
@@ -73,44 +102,10 @@ export const listProblemSets = async (
     .groupBy(problemSet.id)
     .orderBy(asc(problemSet.createdAt), asc(problemSet.id));
 
-  const completionSource = await getCurrentLuoguCompletionSource(
-    db,
-    input.currentUserId
-  );
-
-  if (!completionSource) {
-    return rows.map((row) => ({
-      completedProblemCount: null,
-      ...toProblemSetSummary(row),
-      problemCount: row.problemCount,
-    }));
-  }
-
-  const acceptedRows = await db
-    .select({
-      problemSetId: problemSetProblem.problemSetId,
-    })
-    .from(problemSetProblem)
-    .innerJoin(
-      luoguAcceptedProblem,
-      and(
-        eq(luoguAcceptedProblem.pid, problemSetProblem.pid),
-        eq(luoguAcceptedProblem.accountId, completionSource.accountId)
-      )
-    );
-  const completedCounts = new Map<string, number>();
-
-  for (const row of acceptedRows) {
-    completedCounts.set(
-      row.problemSetId,
-      (completedCounts.get(row.problemSetId) ?? 0) + 1
-    );
-  }
-
   return rows.map((row) => ({
-    completedProblemCount: completedCounts.get(row.id) ?? 0,
     ...toProblemSetSummary(row),
     problemCount: row.problemCount,
+    completedProblemCount: row.completedProblemCount,
   }));
 };
 
@@ -119,20 +114,35 @@ export const getProblemSet = async (
   input: { currentUserId: null | string; id: string }
 ) => {
   const item = await getProblemSetOrThrow(db, input.id);
-  const problems = await getProblemSetProblems(db, input.id);
-  await requestMissingProblemDetailsRefreshes(db, problems);
-  const publicProblems = await attachAcceptedStatus(db, {
-    currentUserId: input.currentUserId,
-    problems: problems.map(toPublicProblem),
-  });
+  const accountId = await getViewerProgressAccountId(db, input.currentUserId);
+  const problems = await db
+    .select({
+      ...problemFields,
+      accepted:
+        accountId === null ? sql<null>`null` : acceptedByViewer(db, accountId),
+    })
+    .from(problemSetProblem)
+    .where(eq(problemSetProblem.problemSetId, item.id))
+    .orderBy(asc(problemSetProblem.sortOrder));
 
-  return { ...toProblemSetSummary(item), problems: publicProblems };
+  const missingDetailPids = problems
+    .filter((problem) => problem.title === null || problem.difficulty === null)
+    .map((problem) => problem.pid);
+  await enqueueLuoguProblemDetailsJobs(db, missingDetailPids);
+
+  return {
+    ...toProblemSetSummary(item),
+    problems: problems.map((problem) => ({
+      ...toPublicProblem(problem),
+      accepted: problem.accepted === null ? null : Boolean(problem.accepted),
+    })),
+  };
 };
 
 export const listProblemSetCompletions = async (db: Database, id: string) => {
   await getProblemSetOrThrow(db, id);
 
-  const rows = await db
+  return await db
     .select({
       completedProblemCount: count(luoguAcceptedProblem.pid),
       grade: currentMember.grade,
@@ -162,15 +172,4 @@ export const listProblemSetCompletions = async (db: Database, id: string) => {
       currentMember.memberStatus,
       currentMember.realName
     );
-
-  return rows
-    .filter((row) => row.completedProblemCount > 0)
-    .map((row) => ({
-      completedProblemCount: row.completedProblemCount,
-      grade: row.grade,
-      memberStatus: row.memberStatus,
-      realName: row.realName,
-      userId: row.userId,
-      username: row.username,
-    }));
 };
