@@ -6,8 +6,8 @@ export const profileRouter = router({
   get: publicProcedure.input(profileGetInputSchema).query(
     async ({ ctx, input }) =>
       await getPublicProfile(ctx.db, {
-        currentUserId: ctx.session?.user.id ?? null,
         username: input.username,
+        viewer: ctx.session?.user ?? null,
       })
   ),
 });

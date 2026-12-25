@@ -146,7 +146,10 @@ const attachPublicOjAccountData = (
 
 export const getPublicProfile = async (
   db: Database,
-  input: { currentUserId: null | string; username: string }
+  input: {
+    username: string;
+    viewer: Pick<typeof user.$inferSelect, "id" | "role"> | null;
+  }
 ) => {
   const targetUser = await getTargetUserByUsername(db, input.username);
   const profile = toProfile(targetUser);
@@ -164,22 +167,13 @@ export const getPublicProfile = async (
     luoguAccountId: getLuoguAccountId(internalOjAccounts),
     userId: targetUser.id,
   });
-  const currentUser = input.currentUserId
-    ? (
-        await db
-          .select({ role: user.role })
-          .from(user)
-          .where(eq(user.id, input.currentUserId))
-          .limit(1)
-      )[0]
-    : null;
 
   return {
     awards,
     ojAccounts,
     permissions: {
-      isAdmin: currentUser?.role === "admin",
-      isOwner: input.currentUserId === targetUser.id,
+      isAdmin: input.viewer?.role === "admin",
+      isOwner: input.viewer?.id === targetUser.id,
     },
     profile,
     user: {

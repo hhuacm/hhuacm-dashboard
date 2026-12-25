@@ -13,6 +13,31 @@ import { getPublicProfile } from "./profile";
 import { createServiceTestDb } from "./test-db";
 
 describe("getPublicProfile", () => {
+  it("derives permissions from the viewer's session and the profile owner", async () => {
+    const db = await createServiceTestDb();
+    const username = "owner";
+    await db.insert(user).values({
+      email: "owner@example.com",
+      id: "user-owner",
+      name: "Owner",
+      username,
+    });
+
+    const anonymous = await getPublicProfile(db, { username, viewer: null });
+    const owner = await getPublicProfile(db, {
+      username,
+      viewer: { id: "user-owner", role: "user" },
+    });
+    const admin = await getPublicProfile(db, {
+      username,
+      viewer: { id: "user-admin", role: "admin" },
+    });
+
+    expect(anonymous.permissions).toEqual({ isAdmin: false, isOwner: false });
+    expect(owner.permissions).toEqual({ isAdmin: false, isOwner: true });
+    expect(admin.permissions).toEqual({ isAdmin: true, isOwner: false });
+  });
+
   it("returns inactive users' accounts and cached awards without refresh requests", async () => {
     const db = await createServiceTestDb();
     const fetchedAt = new Date("2026-01-01T00:00:00.000Z");
@@ -70,8 +95,8 @@ describe("getPublicProfile", () => {
     });
 
     const profile = await getPublicProfile(db, {
-      currentUserId: null,
       username: "retired",
+      viewer: null,
     });
     const refreshRequests = await db.select().from(refreshRequest);
 
@@ -159,8 +184,8 @@ describe("getPublicProfile", () => {
     });
 
     const profile = await getPublicProfile(db, {
-      currentUserId: null,
       username: "failed-oj",
+      viewer: null,
     });
 
     expect(profile.ojAccounts).toEqual([
