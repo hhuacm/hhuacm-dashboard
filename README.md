@@ -1,57 +1,18 @@
 # HHUACM Dashboard
 
-HHUACM Dashboard 是面向河海大学 ACM 队的成员与数据管理系统，用于维护成员资料与 OJ 账号、展示公开榜单和个人主页、管理训练题单，并在后台同步外部 OJ 数据与获奖记录。
+HHUACM Dashboard 用于河海大学 ACM 队的日常训练和成员管理。
 
-项目目前处于持续测试和快速演进阶段，优先保证业务流程清楚、数据状态可靠，并让后续修改容易定位和验证。
+队员可以绑定 Codeforces、AtCoder、洛谷和牛客账号，按平台查看队内排名。所有成员的个人主页都对外公开，展示真实姓名、学号、邮箱、训练数据和获奖经历。
 
-## 系统概览
-
-仓库采用 Bun workspace monorepo。常规请求与后台刷新分别沿两条主流程运行：
-
-```text
-Browser
-  -> Next.js / tRPC
-  -> application use case
-  -> libSQL / Turso
-
-application read use case
-  -> refresh_request queue
-  -> refresh-worker
-  -> external OJ source
-  -> cached stats in libSQL / Turso
-```
-
-页面读取本地缓存；当 OJ 数据或题目元数据缺失、过期时，应用用例只写入刷新请求，由独立 worker 完成外部请求和缓存更新。对于账号统计和奖项，刷新失败后保留上次成功的快照，后续重试交给 worker 的定时扫描。页面访问不会立即重试已失败的刷新。当前队列按单个 worker 实例设计。
-
-主要技术包括 Bun、Turborepo、Next.js、React、tRPC、Drizzle ORM、libSQL / Turso、Better Auth、Tailwind CSS v4、HeroUI V3、React Hook Form 和 Zod。
-
-## 仓库结构
-
-```text
-apps/
-  web/             Next.js 页面、交互、tRPC 与认证端点
-  refresh-worker/  后台刷新进程
-
-packages/
-  api/          tRPC router、procedure 与 transport 适配
-  application/  应用用例、后台刷新、系统任务与外部 OJ 同步
-  auth/         Better Auth 配置与首位管理员初始化
-  db/           Drizzle schema、迁移、数据库连接与测试数据库
-  domain/       共享业务事实、枚举与纯规则
-  env/          环境变量读取与校验
-```
-
-`apps/*` 负责进程入口和运行时组装，`packages/api` 负责 transport 语义，主要业务流程位于 `packages/application`。`packages/application` 当前直接接收 Drizzle `Database` 并使用 schema；测试通过本地 libSQL 数据库跨这一接口验证行为，因此没有额外的 repository 抽象。
+管理员可以维护成员资料、调整成员状态，并为队员编排训练题单。题目均选自洛谷，系统会根据每位队员在洛谷的过题记录自动统计进度。
 
 ## 本地开发
 
-需要 Bun（版本以 `package.json` 的 `packageManager` 为准）和 Turso CLI。macOS 可使用 Homebrew 安装 Turso CLI：
+本地开发需要 Bun、Node.js（20.9 或更高版本）和 Turso CLI。Bun 版本见 [package.json](package.json) 中的 `packageManager` 字段。
 
-```bash
-brew install tursodatabase/tap/turso
-```
+### 首次配置
 
-安装依赖并准备各进程的本地环境变量：
+在仓库根目录安装依赖，为 Web 服务和刷新进程分别创建配置文件。
 
 ```bash
 bun install
@@ -59,79 +20,80 @@ cp apps/web/.env.example apps/web/.env
 cp apps/refresh-worker/.env.example apps/refresh-worker/.env
 ```
 
-`apps/web/.env` 保存数据库连接与 Better Auth 配置；示例值对应本地 Web 和 libSQL 端口。
+运行 `openssl rand -base64 48`，将生成的随机密钥填入 `apps/web/.env` 中的 `BETTER_AUTH_SECRET`。
 
-在一个终端启动本地 libSQL 服务：
+两份配置默认都指向本地 libSQL 数据库（`http://127.0.0.1:8080`）。
+
+### 启动服务
+
+在一个终端启动本地数据库。
 
 ```bash
 bun run db:local
 ```
 
-首次启动或数据库结构变化后，在另一个终端同步数据库：
+数据库启动后，另开一个终端。首次运行项目或有新迁移时，先同步数据库。
 
 ```bash
 bun run db:sync
 ```
 
-随后启动 Web 和刷新 worker：
+接着启动 Web 服务和刷新进程。
 
 ```bash
 bun run dev
 ```
 
-默认地址：
+启动后访问 <http://localhost:3001>。首次使用时可以直接[注册账号](http://localhost:3001/register)。
 
-- Web：<http://localhost:3001>
-- 本地 libSQL：<http://127.0.0.1:8080>
+两个进程也可以分别用 `bun run dev:web` 和 `bun run dev:refresh-worker` 启动。
 
-Next.js 直接提供同源 `/trpc` 和 `/api/auth`。也可以只启动某个进程：
-
-```bash
-bun run dev:web
-bun run dev:refresh-worker
-```
-
-刷新 worker 使用进程重启式监听；修改代码时先退出旧进程，再由新进程处理队列，未完成的刷新会重新执行。
-
-`db:sync` 会执行尚未应用的 Drizzle 迁移，并检查数据库完整性、外键和视图。
-
-## 验证
-
-提交前运行完整验证：
+### 提交前验证
 
 ```bash
 bun run verify
 ```
 
-该命令会先执行 Ultracite 自动修复，再检查数据库迁移、TypeScript、代码风格和全部测试。定位问题时可拆开运行：
+`verify` 依次执行以下三条命令。
 
-```bash
-bun run fix
-bun run check
-bun run test
-```
+| 命令 | 作用 |
+| --- | --- |
+| `bun run fix` | 用 Ultracite 自动修复代码 |
+| `bun run check` | 检查数据库迁移文件、TypeScript 类型和代码风格 |
+| `bun run test` | 运行全部测试 |
+
+## 项目结构
+
+项目使用 Bun 管理工作区和依赖，通过 Turborepo 运行开发、构建和类型检查任务。前端使用 Next.js、React、HeroUI V3 和 Tailwind CSS v4。
+
+| 目录 | 职责 |
+| --- | --- |
+| [`apps/web`](apps/web) | 渲染页面，提供 tRPC 接口（`/trpc`）和认证接口（`/api/auth`） |
+| [`apps/refresh-worker`](apps/refresh-worker) | 启动独立的刷新进程 |
+| [`packages/api`](packages/api) | 定义 tRPC 路由，校验请求参数和访问权限 |
+| [`packages/application`](packages/application) | 实现成员管理、排行榜和题单等业务逻辑，调度刷新任务并同步 OJ 数据 |
+| [`packages/domain`](packages/domain) | 定义成员状态、OJ 平台及相关业务规则 |
+| [`packages/db`](packages/db) | 用 Drizzle ORM 定义表结构，管理 libSQL 连接、迁移和测试数据库 |
+| [`packages/auth`](packages/auth) | 配置 Better Auth，处理初始管理员授权 |
+| [`packages/env`](packages/env) | 读取并校验环境变量 |
+
+### OJ 数据如何更新
+
+以[洛谷排行榜的查询逻辑](packages/application/src/services/rank/luogu.ts)为例，Web 服务从数据库读取缓存的过题数、AC 加权分等统计结果，页面无需等待洛谷响应。
+
+如果某个账号的统计数据缺失或过期，Web 服务会把刷新请求写入 `refresh_request` 队列。刷新进程从队列中取出请求，向洛谷查询最新数据并写回数据库。
+
+账号统计或获奖经历同步失败时，页面继续显示上次同步成功的结果，刷新进程会定期重试。
 
 ## 部署
 
-仓库提供统一应用镜像和 Compose 编排。默认启动 Web 与刷新 worker，并将 Web 绑定到宿主机 `127.0.0.1`，供 Nginx 或 1Panel 反向代理接入。
+Web 服务和刷新进程使用同一个 GHCR 镜像，由 Docker Compose 分别启动。每个数据库的刷新队列由一个 `refresh-worker` 实例处理。
 
-```bash
-cp .env.example .env
-docker compose pull
-docker compose run --rm web bun run --cwd runtime db:sync
-docker compose up -d --no-build
-```
+站点默认将首个账号设为管理员。首次部署时，先注册这个账号，再对外开放站点。
 
-生产环境还需注意：
+Turso 数据库配置、反向代理和版本更新步骤见 [VPS 部署指南](docs/vps-deployment.md)。
 
-- `BETTER_AUTH_URL` 应使用用户访问的站点 origin。
-- 同一数据库只运行一个 `refresh-worker`。
-- 空数据库中的第一个成功注册用户会成为管理员；部署前应确认注册策略和公开页面的成员字段可见范围符合实际需求。
+## 相关文档
 
-完整流程见 [`docs/vps-deployment.md`](docs/vps-deployment.md)。
-
-## 项目文档
-
-- [`AGENTS.md`](AGENTS.md)：项目特有的协作规则、系统模型和架构约束。
-- [`DESIGN.md`](DESIGN.md)：前端产品气质、布局、颜色、组件和交互规则。
-- [`docs/vps-deployment.md`](docs/vps-deployment.md)：VPS、Turso、Compose 与 Nginx 部署流程。
+- [项目协作准则](AGENTS.md) — 架构取舍、信任边界与运行约束
+- [界面设计准则](DESIGN.md) — 布局、配色、组件与交互规范
