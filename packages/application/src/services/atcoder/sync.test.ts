@@ -5,6 +5,7 @@ import { userOjAccount } from "@hhuacm-dashboard/db/schema/oj-account";
 
 import type { AtCoderUserHistory } from "../../external/online-judge-sources/atcoder/api";
 import { deleteOjAccount, updateOjAccount } from "../oj-account/commands";
+import { updateUserProfile } from "../profile";
 import { createServiceTestDb } from "../test-db";
 import {
   markAtcoderAccountStatsRefreshFailed,
@@ -65,6 +66,34 @@ describe("AtCoder sync", () => {
       );
 
       expect(await db.select().from(atcoderAccountStats)).toEqual([]);
+    });
+  }
+
+  for (const memberStatus of ["frozen", "retired"] as const) {
+    it(`preserves cached stats when a member becomes ${memberStatus} during refresh`, async () => {
+      const db = await createServiceTestDb();
+      const account = await createAtcoderAccount(db);
+      await db.insert(atcoderAccountStats).values({
+        accountId: account.id,
+        fetchedAt: new Date("2026-01-01T00:00:00Z"),
+        rating: 1000,
+      });
+      const cached = await db.select().from(atcoderAccountStats);
+
+      await syncAtcoderAccountStats(db, account, new Date(), async () => {
+        await updateUserProfile(db, {
+          userId: "user-atcoder",
+          values: { memberStatus },
+        });
+        return [createHistoryItem({ NewRating: 2000 })];
+      });
+      await markAtcoderAccountStatsRefreshFailed(
+        db,
+        account,
+        new Error("late failure")
+      );
+
+      expect(await db.select().from(atcoderAccountStats)).toEqual(cached);
     });
   }
 
