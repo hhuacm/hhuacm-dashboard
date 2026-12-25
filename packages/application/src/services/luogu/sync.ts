@@ -1,4 +1,5 @@
 import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import { insertBatches } from "@hhuacm-dashboard/db/insert-batches";
 import {
   luoguAcceptedProblem,
   luoguAccountStats,
@@ -18,18 +19,6 @@ import { summarizeLuoguPractice } from "./summary";
 
 type LuoguPracticeLoader = typeof luoguSource.practice;
 
-const acceptedProblemChunkSize = 300;
-
-const chunks = <T>(items: T[], size: number) => {
-  const result: T[][] = [];
-
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-
-  return result;
-};
-
 const writeAcceptedProblems = async (
   tx: DatabaseTransaction,
   account: OjAccountIdentity,
@@ -39,7 +28,7 @@ const writeAcceptedProblems = async (
     .delete(luoguAcceptedProblem)
     .where(eq(luoguAcceptedProblem.accountId, account.id));
 
-  for (const chunk of chunks(problems, acceptedProblemChunkSize)) {
+  for (const chunk of insertBatches(problems)) {
     await tx.insert(luoguAcceptedProblem).values(
       chunk.map((problem) => ({
         accountId: account.id,

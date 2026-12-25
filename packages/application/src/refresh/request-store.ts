@@ -1,4 +1,5 @@
 import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import { insertBatches } from "@hhuacm-dashboard/db/insert-batches";
 import type { refreshRequestKinds } from "@hhuacm-dashboard/db/schema/refresh-request";
 import { refreshRequest } from "@hhuacm-dashboard/db/schema/refresh-request";
 import { and, asc, eq, inArray } from "drizzle-orm";
@@ -17,15 +18,11 @@ interface RefreshTargets {
   targetIds: readonly string[];
 }
 
-// Limit bound parameters per statement even when a whole ranking expires together.
-const requestBatchSize = 300;
-
 export const enqueueRefreshRequests = async (
   db: RefreshQueueDatabase,
   { kind, targetIds }: RefreshTargets
 ) => {
-  for (let i = 0; i < targetIds.length; i += requestBatchSize) {
-    const batch = targetIds.slice(i, i + requestBatchSize);
+  for (const batch of insertBatches(targetIds)) {
     await db
       .insert(refreshRequest)
       .values(batch.map((targetId) => ({ kind, targetId })))

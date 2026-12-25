@@ -322,7 +322,7 @@ describe("problem sets", () => {
     ]);
   });
 
-  it("rolls back the entire replacement when enqueueing fails", async () => {
+  it("keeps the snapshot atomic if a later refresh batch fails", async () => {
     const db = await createServiceTestDb();
     const created = await createProblemSet(db, {
       descriptionMarkdown: "",
@@ -336,7 +336,7 @@ describe("problem sets", () => {
       updateProblemSet(db, {
         descriptionMarkdown: "修改",
         id: created.id,
-        pids: ["P2000", "P3000"],
+        pids: Array.from({ length: 501 }, (_, i) => `P${2500 + i}`),
         title: "新题单",
       })
     ).rejects.toThrow();

@@ -1,4 +1,5 @@
 import type { Database, DatabaseTransaction } from "@hhuacm-dashboard/db";
+import { insertBatches } from "@hhuacm-dashboard/db/insert-batches";
 import {
   problemSet,
   problemSetProblem,
@@ -75,7 +76,9 @@ const insertProblemList = async (
       title: cached?.title ?? null,
     };
   });
-  await tx.insert(problemSetProblem).values(problems);
+  for (const batch of insertBatches(problems)) {
+    await tx.insert(problemSetProblem).values(batch);
+  }
   await enqueueLuoguProblemDetailsJobs(tx, pids);
   return {
     ...toProblemSetSummary(item),
