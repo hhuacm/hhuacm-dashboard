@@ -4,7 +4,7 @@ import {
   luoguAccountStats,
 } from "@hhuacm-dashboard/db/schema/luogu-account-stats";
 import { luoguDifficultyLabels } from "@hhuacm-dashboard/domain";
-import { eq } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 import { ensureAccountStatsRefresh } from "../../refresh/account-stats";
 import type { RefreshSyncStatus } from "../../refresh/sync-status";
 import type { OjAccountIdentity } from "../oj-account/queries";
@@ -25,30 +25,6 @@ export interface PublicLuoguStats {
   syncStatus: RefreshSyncStatus;
 }
 
-interface LuoguAcceptedProblemDifficultyInput {
-  difficulty: null | number;
-}
-
-const summarizeLuoguDifficultyCounts = (
-  problems: LuoguAcceptedProblemDifficultyInput[]
-): PublicLuoguStats["difficultyCounts"] => {
-  const counts = new Map<number, number>();
-
-  for (const problem of problems) {
-    if (problem.difficulty === null) {
-      continue;
-    }
-
-    counts.set(problem.difficulty, (counts.get(problem.difficulty) ?? 0) + 1);
-  }
-
-  return luoguDifficultyLabels.map((label, difficulty) => ({
-    count: counts.get(difficulty) ?? 0,
-    difficulty,
-    label,
-  }));
-};
-
 const getLuoguStats = async (db: Database, accountId: string) =>
   (
     await db
@@ -64,30 +40,42 @@ const getLuoguStats = async (db: Database, accountId: string) =>
       .limit(1)
   )[0] ?? null;
 
-const getLuoguAcceptedProblems = async (db: Database, accountId: string) =>
+const getDifficultyCounts = async (db: Database, accountId: string) =>
   await db
     .select({
+      count: count(),
       difficulty: luoguAcceptedProblem.difficulty,
     })
     .from(luoguAcceptedProblem)
-    .where(eq(luoguAcceptedProblem.accountId, accountId));
+    .where(eq(luoguAcceptedProblem.accountId, accountId))
+    .groupBy(luoguAcceptedProblem.difficulty);
+
+const toDifficultyCounts = (
+  rows: Awaited<ReturnType<typeof getDifficultyCounts>>
+) => {
+  const counts = new Map(rows.map((row) => [row.difficulty, row.count]));
+  return luoguDifficultyLabels.map((label, difficulty) => ({
+    count: counts.get(difficulty) ?? 0,
+    difficulty,
+    label,
+  }));
+};
+
+const emptyStats = (syncStatus: RefreshSyncStatus): PublicLuoguStats => ({
+  acceptedProblemCount: null,
+  acceptedWeightedScore: null,
+  averageAcceptedDifficulty: null,
+  difficultyCounts: toDifficultyCounts([]),
+  fetchedAt: null,
+  syncStatus,
+});
 
 export const getLuoguStatsForProfile = async (
   db: Database,
   account: OjAccountIdentity
 ): Promise<PublicLuoguStats | null> => {
-  const uid = parseNumericUid(account.externalId);
-  const emptyDifficultyCounts = summarizeLuoguDifficultyCounts([]);
-
-  if (uid === null) {
-    return {
-      acceptedProblemCount: null,
-      acceptedWeightedScore: null,
-      averageAcceptedDifficulty: null,
-      difficultyCounts: emptyDifficultyCounts,
-      fetchedAt: null,
-      syncStatus: "empty",
-    };
+  if (parseNumericUid(account.externalId) === null) {
+    return emptyStats("empty");
   }
 
   const currentStats = await getLuoguStats(db, account.id);
@@ -99,25 +87,19 @@ export const getLuoguStatsForProfile = async (
   });
 
   if (!currentStats?.fetchedAt) {
-    return {
-      acceptedProblemCount: null,
-      acceptedWeightedScore: null,
-      averageAcceptedDifficulty: null,
-      difficultyCounts: emptyDifficultyCounts,
-      fetchedAt: null,
-      syncStatus,
-    };
+    return emptyStats(syncStatus);
   }
 
-  const acceptedProblems = await getLuoguAcceptedProblems(db, account.id);
-  const difficultyCounts = summarizeLuoguDifficultyCounts(acceptedProblems);
+  const difficultyCounts = toDifficultyCounts(
+    await getDifficultyCounts(db, account.id)
+  );
 
   return {
     acceptedProblemCount: currentStats.acceptedProblemCount,
     acceptedWeightedScore: currentStats.acceptedWeightedScore,
     averageAcceptedDifficulty: currentStats.averageAcceptedDifficulty,
     difficultyCounts,
-    fetchedAt: currentStats.fetchedAt?.toISOString() ?? null,
+    fetchedAt: currentStats.fetchedAt.toISOString(),
     syncStatus,
   };
 };

@@ -43,10 +43,10 @@ describe("Luogu profile stats", () => {
       userId: "user-luogu",
     });
     await db.insert(luoguAccountStats).values({
-      acceptedProblemCount: 3,
-      acceptedWeightedScore: 8,
+      acceptedProblemCount: 4,
+      acceptedWeightedScore: 9,
       accountId: "account-luogu",
-      averageAcceptedDifficulty: 4,
+      averageAcceptedDifficulty: 3,
       fetchedAt,
       lastError: null,
     });
@@ -56,6 +56,13 @@ describe("Luogu profile stats", () => {
         difficulty: 1,
         name: "A+B Problem",
         pid: "P1001",
+        type: "P",
+      },
+      {
+        accountId: "account-luogu",
+        difficulty: 1,
+        name: "Another Problem",
+        pid: "P1002",
         type: "P",
       },
       {
@@ -74,12 +81,12 @@ describe("Luogu profile stats", () => {
         id: "account-luogu",
       })
     ).resolves.toMatchObject({
-      acceptedProblemCount: 3,
-      acceptedWeightedScore: 8,
-      averageAcceptedDifficulty: 4,
+      acceptedProblemCount: 4,
+      acceptedWeightedScore: 9,
+      averageAcceptedDifficulty: 3,
       difficultyCounts: [
         { count: 0, difficulty: 0, label: "暂无评定" },
-        { count: 1, difficulty: 1, label: "入门" },
+        { count: 2, difficulty: 1, label: "入门" },
         { count: 0, difficulty: 2, label: "普及-" },
         { count: 0, difficulty: 3, label: "普及/提高-" },
         { count: 0, difficulty: 4, label: "普及+/提高" },
