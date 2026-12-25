@@ -3,7 +3,7 @@ import { problemSetProblem } from "@hhuacm-dashboard/db/schema/problem-set";
 import { isNull, or } from "drizzle-orm";
 import { enrichProblemSetProblemsByPid } from "../../services/luogu/problem-details";
 import {
-  enqueueRefreshRequest,
+  enqueueRefreshRequests,
   type RefreshQueueDatabase,
 } from "../request-store";
 
@@ -20,17 +20,14 @@ export const handleLuoguProblemDetailsRequest = async (
   await enrichProblemSetProblemsByPid(db, targetId);
 };
 
-export const enqueueLuoguProblemDetailsJobs = async (
+export const enqueueLuoguProblemDetailsJobs = (
   db: RefreshQueueDatabase,
-  pids: string[]
-) => {
-  for (const pid of new Set(pids)) {
-    await enqueueRefreshRequest(db, {
-      kind: luoguProblemDetailsRefreshKind,
-      targetId: pid,
-    });
-  }
-};
+  pids: readonly string[]
+) =>
+  enqueueRefreshRequests(db, {
+    kind: luoguProblemDetailsRefreshKind,
+    targetIds: pids,
+  });
 
 export const enqueueMissingLuoguProblemDetailsRequests = async (
   db: Database

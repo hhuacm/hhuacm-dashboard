@@ -27,7 +27,7 @@ import {
 import type { OjAccountIdentity } from "../services/oj-account/queries";
 import { isAccountStatsCacheFresh, refreshDefaults } from "./policy";
 import {
-  enqueueRefreshRequest,
+  enqueueRefreshRequests,
   getQueuedRefreshTargetIds,
   type RefreshRequestKind,
 } from "./request-store";
@@ -76,14 +76,12 @@ export const ensureAccountStatsRefreshes = async (
   const kind = accountStatsRefreshKindByPlatform[input.platform];
   const now = input.now ?? new Date();
 
-  for (const account of input.accounts) {
-    if (!isAccountStatsCacheFresh(account.fetchedAt, now)) {
-      await enqueueRefreshRequest(db, {
-        kind,
-        targetId: account.accountId,
-      });
-    }
-  }
+  await enqueueRefreshRequests(db, {
+    kind,
+    targetIds: input.accounts
+      .filter((account) => !isAccountStatsCacheFresh(account.fetchedAt, now))
+      .map((account) => account.accountId),
+  });
 
   const queuedAccountIds = await getQueuedRefreshTargetIds(db, {
     kind,
@@ -241,12 +239,10 @@ const enqueueDueAccountStatsRequestsForPlatform = async (
       )
     );
 
-  for (const account of dueAccounts) {
-    await enqueueRefreshRequest(db, {
-      kind: definition.kind,
-      targetId: account.id,
-    });
-  }
+  await enqueueRefreshRequests(db, {
+    kind: definition.kind,
+    targetIds: dueAccounts.map((account) => account.id),
+  });
 };
 
 export const enqueueDueAccountStatsRequests = async (

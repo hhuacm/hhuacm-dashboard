@@ -12,30 +12,32 @@ const refreshRequestFields = {
   targetId: refreshRequest.targetId,
 } as const;
 
-export const enqueueRefreshRequest = async (
+interface RefreshTargets {
+  kind: RefreshRequestKind;
+  targetIds: readonly string[];
+}
+
+// Limit bound parameters per statement even when a whole ranking expires together.
+const requestBatchSize = 300;
+
+export const enqueueRefreshRequests = async (
   db: RefreshQueueDatabase,
-  input: {
-    kind: RefreshRequestKind;
-    targetId: string;
-  }
+  { kind, targetIds }: RefreshTargets
 ) => {
-  await db
-    .insert(refreshRequest)
-    .values({
-      kind: input.kind,
-      targetId: input.targetId,
-    })
-    .onConflictDoNothing({
-      target: [refreshRequest.kind, refreshRequest.targetId],
-    });
+  for (let i = 0; i < targetIds.length; i += requestBatchSize) {
+    const batch = targetIds.slice(i, i + requestBatchSize);
+    await db
+      .insert(refreshRequest)
+      .values(batch.map((targetId) => ({ kind, targetId })))
+      .onConflictDoNothing({
+        target: [refreshRequest.kind, refreshRequest.targetId],
+      });
+  }
 };
 
 export const getQueuedRefreshTargetIds = async (
   db: Database,
-  input: {
-    kind: RefreshRequestKind;
-    targetIds: readonly string[];
-  }
+  input: RefreshTargets
 ) => {
   if (input.targetIds.length === 0) {
     return new Set<string>();

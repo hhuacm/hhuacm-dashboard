@@ -1,81 +1,48 @@
-import { afterEach, describe, expect, it } from "bun:test";
-import type { Database } from "@hhuacm-dashboard/db";
+import { describe, expect, it } from "bun:test";
 import { refreshRequest } from "@hhuacm-dashboard/db/schema/refresh-request";
-import { createTestDb } from "@hhuacm-dashboard/db/testing";
-import { asc, eq } from "drizzle-orm";
-import { accountStatsRefreshKindByPlatform } from "./account-stats";
-import { enqueueRefreshRequest, getNextRefreshRequest } from "./request-store";
-
-const createDb = async () => {
-  const testDb = await createTestDb();
-  cleanupTestDb = testDb.cleanup;
-  return testDb.db;
-};
-
-let cleanupTestDb: null | (() => Promise<void>) = null;
-
-afterEach(async () => {
-  await cleanupTestDb?.();
-  cleanupTestDb = null;
-});
-
-const createTestRequest = (db: Database) =>
-  enqueueRefreshRequest(db, {
-    kind: accountStatsRefreshKindByPlatform.codeforces,
-    targetId: "account-1",
-  });
-
-const listRequests = (db: Database, targetId: string) =>
-  db
-    .select()
-    .from(refreshRequest)
-    .where(eq(refreshRequest.targetId, targetId))
-    .orderBy(asc(refreshRequest.createdAt));
+import { createServiceTestDb } from "../services/test-db";
+import {
+  enqueueRefreshRequests,
+  getNextRefreshRequest,
+  getQueuedRefreshTargetIds,
+} from "./request-store";
 
 describe("refresh request store", () => {
-  it("keeps one request for a target and kind", async () => {
-    const db = await createDb();
-
-    await createTestRequest(db);
-    await enqueueRefreshRequest(db, {
-      kind: accountStatsRefreshKindByPlatform.codeforces,
-      targetId: "account-1",
+  it("preserves the original order and deduplicates by both target and kind", async () => {
+    const db = await createServiceTestDb();
+    const kind = "luogu.accountStats";
+    await enqueueRefreshRequests(db, { kind, targetIds: ["first"] });
+    const first = await getNextRefreshRequest(db);
+    await enqueueRefreshRequests(db, {
+      kind,
+      targetIds: ["second", "first", "second"],
     });
-    const requests = await listRequests(db, "account-1");
-
-    expect(requests).toHaveLength(1);
-  });
-
-  it("keeps separate requests for separate kinds", async () => {
-    const db = await createDb();
-
-    await createTestRequest(db);
-    await enqueueRefreshRequest(db, {
-      kind: accountStatsRefreshKindByPlatform.luogu,
-      targetId: "account-1",
+    await enqueueRefreshRequests(db, {
+      kind: "user.awardsFromLuogu",
+      targetIds: ["first"],
     });
-    const requests = await listRequests(db, "account-1");
 
-    expect(requests.map((request) => request.kind).sort()).toEqual([
-      "codeforces.accountStats",
-      "luogu.accountStats",
+    expect(await getNextRefreshRequest(db)).toEqual(first);
+    const rows = await db
+      .select()
+      .from(refreshRequest)
+      .orderBy(refreshRequest.id);
+    expect(rows.map(({ kind, targetId }) => [kind, targetId])).toEqual([
+      [kind, "first"],
+      [kind, "second"],
+      ["user.awardsFromLuogu", "first"],
     ]);
   });
 
-  it("takes requests by creation order", async () => {
-    const db = await createDb();
-
-    await enqueueRefreshRequest(db, {
-      kind: accountStatsRefreshKindByPlatform.codeforces,
-      targetId: "first",
-    });
-    await enqueueRefreshRequest(db, {
-      kind: accountStatsRefreshKindByPlatform.codeforces,
-      targetId: "second",
-    });
-
-    const request = await getNextRefreshRequest(db);
-
-    expect(request?.targetId).toBe("first");
+  it("enqueues all targets across batches", async () => {
+    const db = await createServiceTestDb();
+    const targets = {
+      kind: "luogu.problemDetails",
+      targetIds: Array.from({ length: 701 }, (_, i) => `P${i}`),
+    } as const;
+    await enqueueRefreshRequests(db, targets);
+    expect(await getQueuedRefreshTargetIds(db, targets)).toEqual(
+      new Set(targets.targetIds)
+    );
   });
 });

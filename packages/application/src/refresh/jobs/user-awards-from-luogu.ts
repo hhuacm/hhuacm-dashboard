@@ -8,7 +8,7 @@ import {
   syncUserAwardsFromLuogu,
 } from "../../services/profile-awards";
 import { refreshDefaults } from "../policy";
-import { enqueueRefreshRequest } from "../request-store";
+import { enqueueRefreshRequests } from "../request-store";
 import { userAwardsFromLuoguRefreshKind } from "../user-awards";
 
 const userAwardSource = "luogu";
@@ -50,7 +50,7 @@ export const enqueueDueUserAwardsFromLuoguRequests = async (
 ) => {
   const dueBefore = new Date(now.getTime() - refreshDefaults.userAwardsTtlMs);
   const dueAccounts = await db
-    .select(luoguAccountFields)
+    .select({ id: userOjAccount.id })
     .from(userOjAccount)
     .innerJoin(currentMember, eq(currentMember.userId, userOjAccount.userId))
     .leftJoin(
@@ -71,10 +71,8 @@ export const enqueueDueUserAwardsFromLuoguRequests = async (
       )
     );
 
-  for (const account of dueAccounts) {
-    await enqueueRefreshRequest(db, {
-      kind: userAwardsFromLuoguRefreshKind,
-      targetId: account.id,
-    });
-  }
+  await enqueueRefreshRequests(db, {
+    kind: userAwardsFromLuoguRefreshKind,
+    targetIds: dueAccounts.map((account) => account.id),
+  });
 };

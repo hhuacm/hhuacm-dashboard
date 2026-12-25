@@ -1,7 +1,7 @@
 import type { Database } from "@hhuacm-dashboard/db";
 import { isUserAwardsCacheFresh } from "./policy";
 import {
-  enqueueRefreshRequest,
+  enqueueRefreshRequests,
   getQueuedRefreshTargetIds,
   type RefreshRequestKind,
 } from "./request-store";
@@ -25,9 +25,9 @@ export const ensureUserAwardsFromLuoguRefresh = async (
 
   if (input.canRefresh && accountId !== null) {
     if (!isUserAwardsCacheFresh(input.fetchedAt, input.now)) {
-      await enqueueRefreshRequest(db, {
+      await enqueueRefreshRequests(db, {
         kind: userAwardsFromLuoguRefreshKind,
-        targetId: accountId,
+        targetIds: [accountId],
       });
     }
 

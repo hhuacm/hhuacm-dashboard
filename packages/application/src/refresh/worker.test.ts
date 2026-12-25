@@ -16,7 +16,7 @@ import {
 } from "./account-stats";
 import { luoguProblemDetailsRefreshKind } from "./jobs/luogu-problem-details";
 import { enqueueDueUserAwardsFromLuoguRequests } from "./jobs/user-awards-from-luogu";
-import { enqueueRefreshRequest } from "./request-store";
+import { enqueueRefreshRequests } from "./request-store";
 import { runRefreshWorkerOnce } from "./worker";
 
 let cleanupTestDb: null | (() => Promise<void>) = null;
@@ -226,9 +226,9 @@ describe("refresh worker", () => {
 
   it("handles and consumes the next request", async () => {
     const db = await createDb();
-    await enqueueRefreshRequest(db, {
+    await enqueueRefreshRequests(db, {
       kind: luoguProblemDetailsRefreshKind,
-      targetId: "P1563",
+      targetIds: ["P1563"],
     });
 
     const handled = await runRefreshWorkerOnce(db);
@@ -240,9 +240,9 @@ describe("refresh worker", () => {
 
   it("consumes requests for deleted accounts", async () => {
     const db = await createDb();
-    await enqueueRefreshRequest(db, {
+    await enqueueRefreshRequests(db, {
       kind: accountStatsRefreshKindByPlatform.codeforces,
-      targetId: "missing-account",
+      targetIds: ["missing-account"],
     });
 
     await expect(runRefreshWorkerOnce(db)).resolves.toBe(true);

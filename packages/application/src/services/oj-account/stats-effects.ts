@@ -5,7 +5,7 @@ import { eq } from "drizzle-orm";
 import { accountStatsRefreshKindByPlatform } from "../../refresh/account-stats";
 import {
   deleteRefreshRequest,
-  enqueueRefreshRequest,
+  enqueueRefreshRequests,
   type RefreshQueueDatabase,
   type RefreshRequestKind,
 } from "../../refresh/request-store";
@@ -111,9 +111,9 @@ export const requestOjAccountRefreshEffectsIfNeeded = async (
   }
 
   for (const kind of accountStatsEffects[account.platform].refreshKinds) {
-    await enqueueRefreshRequest(db, {
+    await enqueueRefreshRequests(db, {
       kind,
-      targetId: account.id,
+      targetIds: [account.id],
     });
   }
 };
